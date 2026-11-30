@@ -16,8 +16,12 @@ class XtreamAccountStatus {
   final int? activeConnections;
   final int? maxConnections;
 
+  /// Le serveur n'a pas répondu (ce n'est PAS un abonnement expiré).
+  final bool offline;
+
   XtreamAccountStatus({
     required this.ok,
+    this.offline = false,
     this.error,
     this.status,
     this.expires,
@@ -36,7 +40,19 @@ String _cleanUrl(String url) {
 }
 
 /// Interroge le fournisseur (player_api.php) sans rien enregistrer.
+/// Si le serveur ne répond pas, on réessaie une fois.
 Future<XtreamAccountStatus> checkXtreamAccount(
+  String url,
+  String username,
+  String password,
+) async {
+  final first = await _checkOnce(url, username, password);
+  if (!first.offline) return first;
+  await Future.delayed(const Duration(seconds: 3));
+  return _checkOnce(url, username, password);
+}
+
+Future<XtreamAccountStatus> _checkOnce(
   String url,
   String username,
   String password,
@@ -45,7 +61,7 @@ Future<XtreamAccountStatus> checkXtreamAccount(
     final uri = Uri.parse('${_cleanUrl(url)}/player_api.php').replace(
       queryParameters: {'username': username, 'password': password},
     );
-    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    final res = await http.get(uri).timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) {
       return XtreamAccountStatus(
         ok: false,
@@ -73,7 +89,10 @@ Future<XtreamAccountStatus> checkXtreamAccount(
   } catch (e) {
     return XtreamAccountStatus(
       ok: false,
-      error: 'Pas de réponse du serveur. Vérifie ta connexion internet.',
+      offline: true,
+      error: 'Le serveur du fournisseur ne répond pas pour le moment. '
+          'Ton abonnement n\'est pas forcément expiré : réessaie dans quelques minutes '
+          'ou lance le test de connexion.',
     );
   }
 }
@@ -362,8 +381,8 @@ class _SubscriptionAccountCardState extends State<SubscriptionAccountCard> {
       );
     } else if (s == null || !s.ok) {
       body = ListTile(
-        leading: const Icon(Icons.error_outline, color: Colors.orange),
-        title: const Text('Abonnement expiré ou code refusé'),
+        leading: Icon(s?.offline == true ? Icons.cloud_off : Icons.error_outline, color: Colors.orange),
+        title: Text(s?.offline == true ? 'Serveur injoignable' : 'Abonnement expiré ou code refusé'),
         subtitle: Text(s?.error ?? ''),
       );
     } else {

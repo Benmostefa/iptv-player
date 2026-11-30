@@ -151,6 +151,7 @@ class ProfileButton extends StatefulWidget {
 class _ProfileButtonState extends State<ProfileButton> {
   int? _daysLeft;
   bool _expired = false;
+  bool _offline = false;
 
   Playlist get _playlist =>
       AppState.currentPlaylist?.id == widget.playlist.id ? AppState.currentPlaylist! : widget.playlist;
@@ -166,7 +167,8 @@ class _ProfileButtonState extends State<ProfileButton> {
     final s = await checkXtreamAccount(p.url ?? '', p.username ?? '', p.password ?? '');
     if (!mounted) return;
     setState(() {
-      _expired = !s.ok;
+      _offline = s.offline;
+      _expired = !s.ok && !s.offline;
       _daysLeft = s.expires?.difference(DateTime.now()).inDays;
     });
   }
@@ -200,7 +202,10 @@ class _ProfileButtonState extends State<ProfileButton> {
     final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
     final Color badgeColor;
     final String badge;
-    if (_expired) {
+    if (_offline) {
+      badgeColor = Colors.grey;
+      badge = 'Hors ligne';
+    } else if (_expired) {
       badgeColor = Colors.red;
       badge = 'Expiré';
     } else if (_daysLeft == null) {

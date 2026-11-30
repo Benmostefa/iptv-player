@@ -119,9 +119,11 @@ class DiscoveryService {
 
   static final Map<String, bool> _verified = {};
 
-  /// Vérifications auprès du fournisseur : 8 à la fois maximum, pour ne pas
+  /// Vérifications auprès du fournisseur : 2 à la fois maximum, pour ne pas
   /// ralentir le chargement des affiches (souvent hébergées chez lui).
-  static final Limiter _providerLimiter = Limiter(8);
+  static final Limiter _providerLimiter = Limiter(2);
+  static int _providerFailures = 0;
+  static DateTime _providerPausedUntil = DateTime(2000);
   static bool _verifiedLoaded = false;
   static Timer? _saveTimer;
   static const _verifiedPref = 'discovery_verified_v1';
@@ -188,11 +190,26 @@ class DiscoveryService {
     var result = old;
     try {
       final repo = AppState.xtreamCodeRepository;
-      final info = repo == null
-          ? null
-          : await _providerLimiter.run(
-              () => repo.getVodInfo(item.id).timeout(const Duration(seconds: 3)),
-            );
+      // Serveur du fournisseur qui ne répond plus : on le laisse tranquille
+      // 10 minutes (sinon les demandes s'empilent et bloquent l'abonnement).
+      if (repo == null || DateTime.now().isBefore(_providerPausedUntil)) {
+        return _verified[key] = result;
+      }
+      // La place dans la file est gardée jusqu'à la vraie fin de la demande
+      // (pas seulement jusqu'au délai) : jamais plus de 2 demandes ouvertes.
+      Map<String, dynamic>? info;
+      try {
+        info = await _providerLimiter
+            .run(() => repo.getVodInfo(item.id))
+            .timeout(const Duration(seconds: 4));
+        _providerFailures = 0;
+      } catch (_) {
+        if (++_providerFailures >= 4) {
+          _providerPausedUntil = DateTime.now().add(const Duration(minutes: 10));
+          _providerFailures = 0;
+        }
+        return _verified[key] = result;
+      }
       final data = info?['info'] is Map ? info!['info'] as Map : info;
       final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');
       final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';

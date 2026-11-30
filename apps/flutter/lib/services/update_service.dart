@@ -45,7 +45,7 @@ class UpdateService {
     final res = await http.get(
       Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
       headers: {'Accept': 'application/vnd.github+json'},
-    ).timeout(const Duration(seconds: 15));
+    ).timeout(const Duration(seconds: 30));
 
     if (res.statusCode == 404) return null; // aucune version publiée
     if (res.statusCode != 200) {
