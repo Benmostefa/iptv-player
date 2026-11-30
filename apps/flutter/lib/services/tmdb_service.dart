@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
-import 'package:another_iptv_player/utils/limiter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Acteur / membre de l'équipe d'un film.
@@ -200,10 +199,8 @@ class TmdbService {
 
   Directory? _cacheDir;
 
-  /// Une seule connexion réutilisée (au lieu d'en ouvrir une par requête)
-  /// et au plus 8 requêtes TMDB en même temps.
+  /// Une seule connexion réutilisée (au lieu d'en ouvrir une par requête).
   final http.Client _client = http.Client();
-  final Limiter _limiter = Limiter(8);
   final Map<String, (int, Map<String, dynamic>)> _memCache = {};
 
   Future<Directory?> _dir() async {
@@ -294,13 +291,13 @@ class TmdbService {
     };
     final uri = Uri.parse('$_base$path').replace(queryParameters: query);
     try {
-      final res = await _limiter.run(() => _client.get(
+      final res = await _client.get(
         uri,
         headers: {
           'Accept': 'application/json',
           if (isBearer) 'Authorization': 'Bearer $key',
         },
-      ).timeout(const Duration(seconds: 12)));
+      ).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return null;
       final data = json.decode(utf8.decode(res.bodyBytes));
       if (data is! Map<String, dynamic>) return null;

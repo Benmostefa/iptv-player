@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
@@ -112,11 +113,18 @@ class UpdateService {
       }
       final total = response.contentLength ?? update.sizeBytes;
       var received = 0;
+      var lastReported = 0.0;
       final sink = File(zipPath).openWrite();
       await for (final chunk in response.stream) {
         sink.add(chunk);
         received += chunk.length;
-        if (total > 0) onProgress?.call(received / total);
+        if (total > 0) {
+          final p = received / total;
+          if (p - lastReported >= 0.01 || p >= 1) {
+            lastReported = p;
+            onProgress?.call(p);
+          }
+        }
       }
       await sink.close();
     } finally {
@@ -128,12 +136,30 @@ class UpdateService {
     //    cours d'utilisation ; on renomme l'ancien en ".old" puis on écrit le
     //    nouveau à sa place. Les ".old" sont supprimés au prochain démarrage.
     final appDir = File(Platform.resolvedExecutable).parent.path;
+    // Décompression et copie en arrière-plan : la fenêtre ne gèle plus.
+    final error = await Isolate.run(() => _extractInto(zipPath, appDir));
+    if (error != null) throw Exception(error);
+
+    // 3. Relance la nouvelle version puis ferme celle-ci.
+    try {
+      await Process.start(
+        Platform.resolvedExecutable,
+        const [],
+        workingDirectory: appDir,
+        mode: ProcessStartMode.detached,
+      );
+    } catch (_) {
+      // Si Windows refuse, l'utilisateur relance l'appli lui-même.
+    }
+    await Future.delayed(const Duration(milliseconds: 300));
+    exit(0);
+  }
+
+  static Future<String?> _extractInto(String zipPath, String appDir) async {
     final bytes = await File(zipPath).readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
     final stamp = DateTime.now().millisecondsSinceEpoch;
-
-    // Garde la trace pour tout remettre comme avant en cas d'erreur.
-    final renamed = <(String original, String backup)>[];
+    final renamed = <(String, String)>[];
     final written = <String>[];
     try {
       for (final entry in archive) {
@@ -149,6 +175,7 @@ class UpdateService {
         await target.writeAsBytes(entry.content as List<int>, flush: true);
         written.add(target.path);
       }
+      return null;
     } catch (e) {
       for (final path in written) {
         try {
@@ -160,21 +187,7 @@ class UpdateService {
           await File(r.$2).rename(r.$1);
         } catch (_) {}
       }
-      throw Exception('Installation impossible : $e');
+      return 'Installation impossible : $e';
     }
-
-    // 3. Relance la nouvelle version puis ferme celle-ci.
-    try {
-      await Process.start(
-        Platform.resolvedExecutable,
-        const [],
-        workingDirectory: appDir,
-        mode: ProcessStartMode.detached,
-      );
-    } catch (_) {
-      // Si Windows refuse, l'utilisateur relance l'appli lui-même.
-    }
-    await Future.delayed(const Duration(milliseconds: 300));
-    exit(0);
   }
 }

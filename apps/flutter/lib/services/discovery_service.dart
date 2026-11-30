@@ -119,9 +119,9 @@ class DiscoveryService {
 
   static final Map<String, bool> _verified = {};
 
-  /// Vérifications auprès du fournisseur : 3 à la fois maximum, pour ne pas
+  /// Vérifications auprès du fournisseur : 8 à la fois maximum, pour ne pas
   /// ralentir le chargement des affiches (souvent hébergées chez lui).
-  static final Limiter _providerLimiter = Limiter(3);
+  static final Limiter _providerLimiter = Limiter(8);
   static bool _verifiedLoaded = false;
   static Timer? _saveTimer;
   static const _verifiedPref = 'discovery_verified_v1';
@@ -191,7 +191,7 @@ class DiscoveryService {
       final info = repo == null
           ? null
           : await _providerLimiter.run(
-              () => repo.getVodInfo(item.id).timeout(const Duration(seconds: 5)),
+              () => repo.getVodInfo(item.id).timeout(const Duration(seconds: 3)),
             );
       final data = info?['info'] is Map ? info!['info'] as Map : info;
       final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');

@@ -12,6 +12,10 @@ Future<void> checkForUpdates(BuildContext context, {bool silent = false}) async 
     return;
   }
 
+  if (!silent) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _snack(context, 'Recherche d\'une mise à jour…');
+  }
   AppUpdate? update;
   try {
     update = await UpdateService.checkForUpdate();
@@ -22,6 +26,7 @@ Future<void> checkForUpdates(BuildContext context, {bool silent = false}) async 
     return;
   }
   if (!context.mounted) return;
+  if (!silent) ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
   if (update == null) {
     if (!silent) {
@@ -113,7 +118,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               const SizedBox(height: 8),
               Text(
                 _progress >= 1
-                    ? 'Installation… l\'application va redémarrer.'
+                    ? 'Installation… (quelques secondes) puis l\'application redémarre.'
                     : 'Téléchargement… ${(_progress * 100).toStringAsFixed(0)} %',
                 style: const TextStyle(fontSize: 13),
               ),
