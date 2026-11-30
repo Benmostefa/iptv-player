@@ -208,7 +208,11 @@ class _ActorFilmographyScreenState extends State<ActorFilmographyScreen> {
           final found = await CatalogIndex.findSeries(titles);
           if (found.isNotEmpty) series.add(found.first);
         } else {
-          final found = await CatalogIndex.findMovies(titles, year: c.year);
+          final found = await CatalogIndex.findMovies(
+            titles,
+            year: c.year,
+            originalLanguage: c.originalLanguage,
+          );
           if (found.isNotEmpty) {
             movies.addAll(ContentGrouping.groupMovies(found).take(1));
           }

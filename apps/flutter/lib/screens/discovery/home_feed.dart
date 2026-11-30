@@ -455,14 +455,67 @@ class StudioTile extends StatelessWidget {
 void openSaga(BuildContext context, SagaDef s) {
   Navigator.push(
     context,
-    MaterialPageRoute(
-      builder: (_) => DiscoveryGridScreen(
-        title: s.name,
-        subtitle: 'Dans l\'ordre de sortie',
-        future: DiscoveryService.saga(s),
-      ),
-    ),
+    MaterialPageRoute(builder: (_) => SagaScreen(saga: s)),
   );
+}
+
+/// Page d'une saga, avec choix de l'ordre : sortie ou chronologie.
+class SagaScreen extends StatefulWidget {
+  final SagaDef saga;
+  const SagaScreen({super.key, required this.saga});
+
+  @override
+  State<SagaScreen> createState() => _SagaScreenState();
+}
+
+class _SagaScreenState extends State<SagaScreen> {
+  bool _chrono = false;
+  late Future<List<DiscoveryEntry>> _release;
+  Future<List<DiscoveryEntry>>? _chronoFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _release = DiscoveryService.saga(widget.saga);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasChrono = widget.saga.chronology.isNotEmpty;
+    final future = _chrono
+        ? (_chronoFuture ??= DiscoveryService.saga(widget.saga, chronological: true))
+        : _release;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.saga.name),
+        bottom: hasChrono
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(56),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: false,
+                        icon: Icon(Icons.calendar_month),
+                        label: Text('Ordre de sortie'),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.timeline),
+                        label: Text("Ordre chronologique de l'histoire"),
+                      ),
+                    ],
+                    selected: {_chrono},
+                    onSelectionChanged: (v) => setState(() => _chrono = v.first),
+                  ),
+                ),
+              )
+            : null,
+      ),
+      body: DiscoveryGrid(key: ValueKey(_chrono), future: future),
+    );
+  }
 }
 
 void openAward(BuildContext context, AwardDef a) {

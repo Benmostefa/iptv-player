@@ -96,6 +96,7 @@ class TmdbItem {
   final String? backdropUrl;
   final String? overview;
   final double vote;
+  final String? originalLanguage;
 
   const TmdbItem({
     required this.id,
@@ -107,6 +108,7 @@ class TmdbItem {
     this.backdropUrl,
     this.overview,
     this.vote = 0,
+    this.originalLanguage,
   });
 
   String? get year =>
@@ -123,6 +125,7 @@ class TmdbCredit {
   final String? posterUrl;
   final String? character;
   final double popularity;
+  final String? originalLanguage;
 
   TmdbCredit({
     required this.id,
@@ -133,6 +136,7 @@ class TmdbCredit {
     this.posterUrl,
     this.character,
     required this.popularity,
+    this.originalLanguage,
   });
 }
 
@@ -455,6 +459,7 @@ class TmdbService {
         posterUrl: _image(c['poster_path'], 'w342'),
         character: c['character'] as String?,
         popularity: (c['popularity'] as num?)?.toDouble() ?? 0,
+        originalLanguage: c['original_language'] as String?,
       ));
     }
     list.sort((a, b) => b.popularity.compareTo(a.popularity));
@@ -486,6 +491,7 @@ class TmdbService {
       backdropUrl: _image(m['backdrop_path'], 'w1280'),
       overview: m['overview'] as String?,
       vote: (m['vote_average'] as num?)?.toDouble() ?? 0,
+      originalLanguage: m['original_language'] as String?,
     );
   }
 
@@ -600,8 +606,16 @@ class TmdbService {
     }
     final first = results.first as Map;
     final parts = first['id'] is int ? await collectionParts(first['id'] as int) : <TmdbItem>[];
-    // Le film le plus récent sert de vitrine (logo + image).
-    final showcase = parts.isNotEmpty ? parts.last : null;
+    // Le film le plus récent déjà sorti, avec une image, sert de vitrine.
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    TmdbItem? showcase;
+    for (final p in parts.reversed) {
+      if (p.backdropUrl != null && (p.date ?? '').compareTo(today) <= 0) {
+        showcase = p;
+        break;
+      }
+    }
+    showcase ??= parts.isNotEmpty ? parts.first : null;
     return (
       backdrop: _image(first['backdrop_path'], 'w1280') ?? showcase?.backdropUrl,
       firstId: showcase?.id,

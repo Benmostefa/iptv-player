@@ -14,6 +14,13 @@ class SagaDef {
   /// Ou : liste de titres (surtout pour les séries).
   final List<String> titles;
 
+  /// Autres collections à ajouter (ex. Le Hobbit avec Le Seigneur des anneaux).
+  final List<String> extraCollections;
+
+  /// Ordre chronologique de l'histoire (titre original, année de sortie),
+  /// quand il diffère de l'ordre de sortie.
+  final List<(String, int)> chronology;
+
   final Color color;
 
   const SagaDef(
@@ -22,6 +29,8 @@ class SagaDef {
     this.collectionQuery,
     this.companyQuery,
     this.titles = const [],
+    this.extraCollections = const [],
+    this.chronology = const [],
     this.color = const Color(0xFF1E3A5F),
   });
 }
@@ -69,11 +78,78 @@ class DiscoveryCatalog {
   DiscoveryCatalog._();
 
   static const movieSagas = <SagaDef>[
-    SagaDef('Star Wars', collectionQuery: 'Star Wars Collection', color: Color(0xFF111111)),
-    SagaDef('Marvel', companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C)),
+    SagaDef('Star Wars', collectionQuery: 'Star Wars Collection', color: Color(0xFF111111), chronology: [
+      ('Star Wars: Episode I - The Phantom Menace', 1999),
+      ('Star Wars: Episode II - Attack of the Clones', 2002),
+      ('Star Wars: Episode III - Revenge of the Sith', 2005),
+      ('Solo: A Star Wars Story', 2018),
+      ('Rogue One: A Star Wars Story', 2016),
+      ('Star Wars', 1977),
+      ('The Empire Strikes Back', 1980),
+      ('Return of the Jedi', 1983),
+      ('Star Wars: The Force Awakens', 2015),
+      ('Star Wars: The Last Jedi', 2017),
+      ('Star Wars: The Rise of Skywalker', 2019),
+    ]),
+    // Ordre chronologique officiel (frise Disney+, mise à jour en 2025).
+    SagaDef('Marvel', companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C), chronology: [
+      ('Captain America: The First Avenger', 2011),
+      ('The Fantastic Four: First Steps', 2025),
+      ('Captain Marvel', 2019),
+      ('Iron Man', 2008),
+      ('Iron Man 2', 2010),
+      ('The Incredible Hulk', 2008),
+      ('Thor', 2011),
+      ('The Avengers', 2012),
+      ('Iron Man 3', 2013),
+      ('Thor: The Dark World', 2013),
+      ('Captain America: The Winter Soldier', 2014),
+      ('Guardians of the Galaxy', 2014),
+      ('Guardians of the Galaxy Vol. 2', 2017),
+      ('Avengers: Age of Ultron', 2015),
+      ('Ant-Man', 2015),
+      ('Captain America: Civil War', 2016),
+      ('Black Widow', 2021),
+      ('Black Panther', 2018),
+      ('Spider-Man: Homecoming', 2017),
+      ('Doctor Strange', 2016),
+      ('Thor: Ragnarok', 2017),
+      ('Ant-Man and the Wasp', 2018),
+      ('Avengers: Infinity War', 2018),
+      ('Avengers: Endgame', 2019),
+      ('Shang-Chi and the Legend of the Ten Rings', 2021),
+      ('Eternals', 2021),
+      ('Spider-Man: Far From Home', 2019),
+      ('Spider-Man: No Way Home', 2021),
+      ('Doctor Strange in the Multiverse of Madness', 2022),
+      ('Black Panther: Wakanda Forever', 2022),
+      ('Thor: Love and Thunder', 2022),
+      ('The Marvels', 2023),
+      ('Werewolf by Night', 2022),
+      ('Ant-Man and the Wasp: Quantumania', 2023),
+      ('Guardians of the Galaxy Vol. 3', 2023),
+      ('Deadpool & Wolverine', 2024),
+      ('Captain America: Brave New World', 2025),
+      ('Thunderbolts*', 2025),
+      ('Spider-Man: Brand New Day', 2026),
+    ]),
     SagaDef('Harry Potter', collectionQuery: 'Harry Potter Collection', color: Color(0xFF4A3B1F)),
-    SagaDef('Le Seigneur des anneaux', collectionQuery: 'The Lord of the Rings Collection', color: Color(0xFF5D4A1F)),
-    SagaDef('Le Hobbit', collectionQuery: 'The Hobbit Collection', color: Color(0xFF3E5A2B)),
+    SagaDef(
+      'La Terre du Milieu',
+      collectionQuery: 'The Lord of the Rings Collection',
+      extraCollections: ['The Hobbit Collection'],
+      titles: ['The Lord of the Rings: The War of the Rohirrim'],
+      color: Color(0xFF5D4A1F),
+      chronology: [
+        ('The Lord of the Rings: The War of the Rohirrim', 2024),
+        ('The Hobbit: An Unexpected Journey', 2012),
+        ('The Hobbit: The Desolation of Smaug', 2013),
+        ('The Hobbit: The Battle of the Five Armies', 2014),
+        ('The Lord of the Rings: The Fellowship of the Ring', 2001),
+        ('The Lord of the Rings: The Two Towers', 2002),
+        ('The Lord of the Rings: The Return of the King', 2003),
+      ],
+    ),
     SagaDef('James Bond', collectionQuery: 'James Bond Collection', color: Color(0xFF263238)),
     SagaDef('Fast & Furious', collectionQuery: 'The Fast and the Furious Collection', color: Color(0xFF0D47A1)),
     SagaDef('Mission: Impossible', collectionQuery: 'Mission: Impossible Collection', color: Color(0xFF37474F)),
@@ -102,6 +178,10 @@ class DiscoveryCatalog {
       'Game of Thrones',
       'House of the Dragon',
       'A Knight of the Seven Kingdoms',
+    ], chronology: [
+      ('House of the Dragon', 2022),
+      ('A Knight of the Seven Kingdoms', 2026),
+      ('Game of Thrones', 2011),
     ]),
     SagaDef('Star Wars', isTv: true, color: Color(0xFF111111), titles: [
       'The Mandalorian',
@@ -113,8 +193,34 @@ class DiscoveryCatalog {
       'Skeleton Crew',
       'Star Wars: The Clone Wars',
       'Star Wars: The Bad Batch',
+    ], chronology: [
+      ('The Acolyte', 2024),
+      ('Star Wars: The Clone Wars', 2008),
+      ('Star Wars: The Bad Batch', 2021),
+      ('Obi-Wan Kenobi', 2022),
+      ('Andor', 2022),
+      ('The Mandalorian', 2019),
+      ('The Book of Boba Fett', 2021),
+      ('Skeleton Crew', 2024),
+      ('Ahsoka', 2023),
     ]),
-    SagaDef('Marvel', isTv: true, companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C)),
+    // Ordre chronologique officiel des séries Marvel (frise Disney+).
+    SagaDef('Marvel', isTv: true, companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C), chronology: [
+      ('Eyes of Wakanda', 2025),
+      ('Agent Carter', 2015),
+      ('Loki', 2021),
+      ('What If...?', 2021),
+      ('WandaVision', 2021),
+      ('The Falcon and the Winter Soldier', 2021),
+      ('Hawkeye', 2021),
+      ('Moon Knight', 2022),
+      ('Ms. Marvel', 2022),
+      ('She-Hulk: Attorney at Law', 2022),
+      ('Secret Invasion', 2023),
+      ('Echo', 2024),
+      ('Agatha All Along', 2024),
+      ('Daredevil: Born Again', 2025),
+    ]),
     SagaDef('The Walking Dead', isTv: true, color: Color(0xFF33691E), titles: [
       'The Walking Dead',
       'Fear the Walking Dead',

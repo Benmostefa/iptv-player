@@ -36,7 +36,11 @@ class DiscoveryService {
         final found = await CatalogIndex.findSeries(titles);
         if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
       } else {
-        final candidates = await CatalogIndex.movieCandidates(titles, year: t.year);
+        final candidates = await CatalogIndex.movieCandidates(
+          titles,
+          year: t.year,
+          originalLanguage: t.originalLanguage,
+        );
         final found = <ContentItem>[];
         for (final c in candidates) {
           // Nom avec la bonne année : sûr. Sans année : on vérifie (évite de
@@ -143,14 +147,32 @@ class DiscoveryService {
 
   // ---- Sagas, studios, récompenses ----------------------------------
 
-  static Future<List<DiscoveryEntry>> saga(SagaDef saga) async {
-    List<TmdbItem> list;
+  static Future<List<DiscoveryEntry>> saga(
+    SagaDef saga, {
+    bool chronological = false,
+  }) async {
+    final list = <TmdbItem>[];
+    if (chronological && saga.chronology.isNotEmpty) {
+      for (final c in saga.chronology) {
+        final t = await _tmdb.searchItem(c.$1, isTv: saga.isTv, year: '${c.$2}');
+        if (t != null) list.add(t);
+      }
+      return match(list, keepMissing: true);
+    }
     if (saga.collectionQuery != null) {
-      list = await _tmdb.collectionByName(saga.collectionQuery!);
+      list.addAll(await _tmdb.collectionByName(saga.collectionQuery!));
+      for (final extra in saga.extraCollections) {
+        list.addAll(await _tmdb.collectionByName(extra));
+      }
+      for (final title in saga.titles) {
+        final t = await _tmdb.searchItem(title, isTv: saga.isTv);
+        if (t != null && !list.any((x) => x.id == t.id)) list.add(t);
+      }
+      list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     } else if (saga.companyQuery != null) {
       final company = await _tmdb.searchCompany(saga.companyQuery!);
       if (company == null) return [];
-      list = await _tmdb.fetchList(
+      list.addAll(await _tmdb.fetchList(
         '/discover/${saga.isTv ? 'tv' : 'movie'}',
         params: {
           'with_companies': '${company.id}',
@@ -159,9 +181,8 @@ class DiscoveryService {
         },
         pages: 4,
         isTv: saga.isTv,
-      );
+      ));
     } else {
-      list = [];
       for (final title in saga.titles) {
         final t = await _tmdb.searchItem(title, isTv: saga.isTv);
         if (t != null) list.add(t);
