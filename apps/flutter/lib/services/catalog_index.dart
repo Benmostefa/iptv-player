@@ -236,16 +236,16 @@ class CatalogIndex {
   }
 
   /// Candidats pour un film, avec l'année trouvée dans leur nom (ou null).
-  static Future<List<(ContentItem, String?)>> movieCandidates(
+  static Future<List<(ContentItem, String?, double)>> movieCandidates(
     List<String> titles, {
     String? year,
     String? originalLanguage,
   }) async {
     await ensureLoaded();
     final seen = <String>{};
-    final out = <(ContentItem, String?)>[];
-    void add(_Entry<VodStream> e) {
-      if (seen.add(e.item.streamId)) out.add((movieToItem(e.item), e.year));
+    final out = <(ContentItem, String?, double)>[];
+    void add(_Entry<VodStream> e, [double score = 1.0]) {
+      if (seen.add(e.item.streamId)) out.add((movieToItem(e.item), e.year, score));
     }
 
     // 1. Même titre, même année (à un an près).
@@ -292,7 +292,7 @@ class CatalogIndex {
       }
     }
     for (final c in scored) {
-      if (c.$2 >= top - 0.05) add(c.$1);
+      if (c.$2 >= top - 0.05) add(c.$1, c.$2);
     }
     return out;
   }

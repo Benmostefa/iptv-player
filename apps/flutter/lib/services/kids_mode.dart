@@ -134,7 +134,7 @@ class KidsMode {
       final parsed = TitleNormalizer.parse(item.name);
       final res = await TmdbService.instance.getAgeInfo(
         isTv: item.contentType == ContentType.series,
-        title: parsed.title,
+        title: TitleNormalizer.searchQueries(item.name).first,
         year: parsed.year,
       );
       final info = res == null

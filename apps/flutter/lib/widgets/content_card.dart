@@ -194,7 +194,7 @@ class ContentCard extends StatelessWidget {
   }
 
   Widget? _buildRatingBadge(BuildContext context) {
-    final double? rating = providerRating(content);
+    final double? rating = displayRating(content);
     if (rating == null || rating <= 0) {
       return null;
     }

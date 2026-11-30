@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/utils/rating_utils.dart';
 import 'package:another_iptv_player/services/favorite_lists.dart';
 import 'package:another_iptv_player/services/update_service.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
@@ -18,6 +19,7 @@ Future<void> main() async {
   await setupServiceLocator();
   await KidsMode.load();
   await FavoriteLists.load();
+  await loadTmdbRatings();
   UpdateService.cleanupOldFiles();
   runApp(
     MultiProvider(

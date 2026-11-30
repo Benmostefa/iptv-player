@@ -253,26 +253,28 @@ class TmdbService {
     if (_detailsCache.containsKey(cacheKey)) return _detailsCache[cacheKey];
     if (!await isConfigured) return null;
 
-    int? id = int.tryParse(tmdbId ?? '');
-    if (id == null || id <= 0) {
-      id = await _searchId(isTv: isTv, title: title, year: year);
+    final type = isTv ? 'tv' : 'movie';
+    Future<Map<String, dynamic>?> fetch(int id) => _get('/$type/$id', {
+          'language': language,
+          'append_to_response': 'credits,videos,external_ids',
+          'include_video_language': '${language.split('-').first},en,null',
+        });
+    Future<int?> search() async {
+      final found = await _searchId(isTv: isTv, title: title, year: year);
       // Sans résultat avec l'année, on réessaie sans.
-      if (id == null && year != null) {
-        id = await _searchId(isTv: isTv, title: title, year: null);
-      }
-    }
-    if (id == null) {
-      _detailsCache[cacheKey] = null;
-      return null;
+      return found ?? (year != null ? await _searchId(isTv: isTv, title: title, year: null) : null);
     }
 
-    final type = isTv ? 'tv' : 'movie';
-    final data = await _get('/$type/$id', {
-      'language': language,
-      'append_to_response': 'credits,videos,external_ids',
-      'include_video_language': '${language.split('-').first},en,null',
-    });
+    // L'identifiant donné par le fournisseur est parfois faux ou manquant :
+    // dans ce cas on cherche par le titre.
+    int? id = int.tryParse(tmdbId ?? '');
+    Map<String, dynamic>? data;
+    if (id != null && id > 0) data = await fetch(id);
     if (data == null) {
+      id = await search();
+      if (id != null) data = await fetch(id);
+    }
+    if (id == null || data == null) {
       _detailsCache[cacheKey] = null;
       return null;
     }
@@ -561,8 +563,23 @@ class TmdbService {
     return list;
   }
 
+  final Map<int, String?> _collectionOverview = {};
+
+  /// Résumé d'une saga (collection TMDB) par son nom.
+  Future<String?> collectionOverview(String query) async {
+    final search = await _get('/search/collection', {'query': query});
+    final results = search?['results'];
+    if (results is! List || results.isEmpty || results.first is! Map) return null;
+    final id = (results.first as Map)['id'];
+    if (id is! int) return null;
+    if (!_collectionOverview.containsKey(id)) await collectionParts(id);
+    return _collectionOverview[id];
+  }
+
   Future<List<TmdbItem>> collectionParts(int collectionId) async {
     final data = await _get('/collection/$collectionId', {'language': language});
+    final ov = data?['overview'];
+    _collectionOverview[collectionId] = (ov is String && ov.trim().isNotEmpty) ? ov.trim() : null;
     final parts = data?['parts'];
     if (parts is! List) return [];
     final list = parts

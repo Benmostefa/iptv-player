@@ -21,6 +21,9 @@ class SagaDef {
   /// quand il diffère de l'ordre de sortie.
   final List<(String, int)> chronology;
 
+  /// Présentation affichée en haut de la page de la saga.
+  final String? description;
+
   final Color color;
 
   const SagaDef(
@@ -31,6 +34,7 @@ class SagaDef {
     this.titles = const [],
     this.extraCollections = const [],
     this.chronology = const [],
+    this.description,
     this.color = const Color(0xFF1E3A5F),
   });
 }
@@ -102,7 +106,11 @@ class DiscoveryCatalog {
       ('Star Wars: The Rise of Skywalker', 2019),
     ]),
     // Ordre chronologique officiel (frise Disney+, mise à jour en 2025).
-    SagaDef('Marvel', companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C), chronology: [
+    SagaDef('Marvel', companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C),
+        description: "L'univers cinématographique Marvel : Iron Man, Captain America, Thor, "
+            'les Avengers, Spider-Man, les Gardiens de la Galaxie… Tous les films du studio, '
+            "à regarder dans l'ordre de sortie ou dans l'ordre de l'histoire.",
+        chronology: [
       ('Captain America: The First Avenger', 2011),
       ('The Fantastic Four: First Steps', 2025),
       ('Captain Marvel', 2019),
@@ -184,7 +192,11 @@ class DiscoveryCatalog {
   ];
 
   static const seriesSagas = <SagaDef>[
-    SagaDef('Game of Thrones', isTv: true, color: Color(0xFF3E2723), titles: [
+    SagaDef('Game of Thrones', isTv: true, color: Color(0xFF3E2723),
+        description: 'Le monde de Westeros imaginé par George R. R. Martin : la série '
+            "originale et ses préquelles sur la dynastie Targaryen et les chevaliers des "
+            'Sept Couronnes.',
+        titles: [
       'Game of Thrones',
       'House of the Dragon',
       'A Knight of the Seven Kingdoms',
@@ -193,7 +205,10 @@ class DiscoveryCatalog {
       ('A Knight of the Seven Kingdoms', 2026),
       ('Game of Thrones', 2011),
     ]),
-    SagaDef('Star Wars', isTv: true, color: Color(0xFF111111), titles: [
+    SagaDef('Star Wars', isTv: true, color: Color(0xFF111111),
+        description: 'Les séries de la galaxie Star Wars, de la Haute République à '
+            "l'après-Empire : The Mandalorian, Andor, Ahsoka, The Clone Wars…",
+        titles: [
       'The Mandalorian',
       'Andor',
       'Ahsoka',
@@ -215,7 +230,10 @@ class DiscoveryCatalog {
       ('Ahsoka', 2023),
     ]),
     // Ordre chronologique officiel des séries Marvel (frise Disney+).
-    SagaDef('Marvel', isTv: true, companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C), chronology: [
+    SagaDef('Marvel', isTv: true, companyQuery: 'Marvel Studios', color: Color(0xFFB71C1C),
+        description: 'Les séries Marvel Studios : Loki, WandaVision, Hawkeye, Moon Knight, '
+            'Daredevil: Born Again… à suivre dans l\'ordre de sortie ou de l\'histoire.',
+        chronology: [
       ('Eyes of Wakanda', 2025),
       ('Agent Carter', 2015),
       ('Loki', 2021),

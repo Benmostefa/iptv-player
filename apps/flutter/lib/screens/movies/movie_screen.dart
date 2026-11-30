@@ -175,16 +175,22 @@ class _MovieScreenState extends State<MovieScreen> {
     if (year == null && release is String && release.length >= 4) {
       year = release.substring(0, 4);
     }
-    final details = await TmdbService.instance.getMovie(
-      tmdbId: tmdbId,
-      title: parsed.title,
-      year: year,
-    );
+    // Plusieurs essais : titre FR, titre EN, sans le numéro ajouté...
+    TmdbDetails? details;
+    final queries = TitleNormalizer.searchQueries(widget.contentItem.name);
+    for (var i = 0; i < queries.length && details == null; i++) {
+      details = await TmdbService.instance.getMovie(
+        tmdbId: i == 0 ? tmdbId : null,
+        title: queries[i],
+        year: year,
+      );
+    }
     if (!mounted) return;
     setState(() {
       _tmdbConfigured = true;
       _tmdb = details;
     });
+    if (details != null) rememberTmdbRating(widget.contentItem, details.voteAverage);
     final imdb = await OmdbService.instance.imdbRating(details?.imdbId);
     if (mounted && imdb != null) setState(() => _imdbRating = imdb);
   }

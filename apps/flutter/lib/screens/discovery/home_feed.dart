@@ -514,7 +514,107 @@ class _SagaScreenState extends State<SagaScreen> {
               )
             : null,
       ),
-      body: DiscoveryGrid(key: ValueKey(_chrono), future: future),
+      body: Column(
+        children: [
+          SagaHeader(saga: widget.saga, entries: future),
+          Expanded(child: DiscoveryGrid(key: ValueKey(_chrono), future: future)),
+        ],
+      ),
+    );
+  }
+}
+
+/// En-tête d'une saga : image, logo, présentation et nombre de films.
+class SagaHeader extends StatelessWidget {
+  final SagaDef saga;
+  final Future<List<DiscoveryEntry>> entries;
+  const SagaHeader({super.key, required this.saga, required this.entries});
+
+  Future<String?> _overview() async {
+    if (saga.description != null) return saga.description;
+    if (saga.collectionQuery != null) {
+      return TmdbService.instance.collectionOverview(saga.collectionQuery!);
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final height = (MediaQuery.of(context).size.height * 0.28).clamp(180.0, 300.0);
+    return SizedBox(
+      height: height,
+      child: FutureBuilder<({String? backdrop, String? logo})>(
+        future: DiscoveryService.sagaArt(saga),
+        builder: (context, art) => Stack(
+          fit: StackFit.expand,
+          children: [
+            if (art.data?.backdrop != null)
+              AdaptiveBackdrop(url: art.data!.backdrop!, verticalAlign: -0.3)
+            else
+              ColoredBox(color: saga.color),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [Color(0xF0000000), Color(0x99000000), Color(0x22000000)],
+                  stops: [0.0, 0.55, 1.0],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 20, 28, 20),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (art.data?.logo != null)
+                        SizedBox(
+                          height: height * 0.32,
+                          child: CachedNetworkImage(imageUrl: art.data!.logo!, fit: BoxFit.contain, alignment: Alignment.centerLeft),
+                        )
+                      else
+                        Text(
+                          saga.name,
+                          style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900),
+                        ),
+                      const SizedBox(height: 10),
+                      FutureBuilder<List<DiscoveryEntry>>(
+                        future: entries,
+                        builder: (context, snap) {
+                          final all = snap.data;
+                          if (all == null) return const SizedBox.shrink();
+                          final ok = all.where((e) => e.available).length;
+                          return Text(
+                            '${all.length} ${saga.isTv ? 'séries' : 'films'} · $ok dans ton abonnement',
+                            style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      FutureBuilder<String?>(
+                        future: _overview(),
+                        builder: (context, snap) => snap.data == null
+                            ? const SizedBox.shrink()
+                            : Text(
+                                snap.data!,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, height: 1.4),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

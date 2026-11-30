@@ -5,6 +5,7 @@ import 'package:another_iptv_player/services/catalog_index.dart';
 import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
+import 'package:another_iptv_player/utils/rating_utils.dart';
 
 /// Un film / une série TMDB, avec sa version dans l'abonnement si elle existe.
 class DiscoveryEntry {
@@ -41,38 +42,72 @@ class DiscoveryService {
 
   /// Associe chaque élément TMDB au contenu de l'abonnement.
   /// [keepMissing] : garder aussi ce qui n'est pas dans l'abonnement.
+  /// Exécute [fn] sur chaque élément, [n] à la fois (beaucoup plus rapide
+  /// que l'un après l'autre).
+  static Future<List<R>> pool<T, R>(List<T> items, int n, Future<R> Function(T) fn) async {
+    final results = List<R?>.filled(items.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final i = next++;
+        if (i >= items.length) return;
+        results[i] = await fn(items[i]);
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < n; w++) worker()]);
+    return results.cast<R>();
+  }
+
+  /// Résultats déjà trouvés pendant la session (clé : film / série TMDB).
+  static final Map<String, ContentItem?> _matchCache = {};
+
+  static void clearCache() => _matchCache.clear();
+
+  static Future<ContentItem?> _matchOne(TmdbItem t) async {
+    final key = '${t.isTv ? 'tv' : 'movie'}:${t.id}';
+    if (_matchCache.containsKey(key)) return _matchCache[key];
+    final titles = [t.title, if (t.originalTitle != null) t.originalTitle!];
+    ContentItem? item;
+    if (t.isTv) {
+      final found = await CatalogIndex.findSeries(titles);
+      if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
+    } else {
+      final candidates = await CatalogIndex.movieCandidates(
+        titles,
+        year: t.year,
+        originalLanguage: t.originalLanguage,
+      );
+      final found = <ContentItem>[];
+      for (final c in candidates) {
+        // Nom avec la bonne année : sûr. Sans année : petite vérification
+        // (évite de confondre deux films du même titre, ex. "L'Odyssée").
+        if (c.$2 != null || await _sameMovie(c.$1, t, c.$3)) found.add(c.$1);
+      }
+      if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
+    }
+    if (item != null && t.vote > 0) rememberTmdbRating(item, t.vote);
+    _matchCache[key] = item;
+    return item;
+  }
+
+  /// Associe chaque élément TMDB au contenu de l'abonnement.
+  /// [keepMissing] : garder aussi ce qui n'est pas dans l'abonnement.
   static Future<List<DiscoveryEntry>> match(
     List<TmdbItem> list, {
     bool keepMissing = false,
   }) async {
     await CatalogIndex.ensureLoaded();
+    final items = await pool(list, 8, _matchOne);
     final out = <DiscoveryEntry>[];
     final seen = <String>{};
-    for (final t in list) {
-      final titles = [t.title, if (t.originalTitle != null) t.originalTitle!];
-      ContentItem? item;
-      if (t.isTv) {
-        final found = await CatalogIndex.findSeries(titles);
-        if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
-      } else {
-        final candidates = await CatalogIndex.movieCandidates(
-          titles,
-          year: t.year,
-          originalLanguage: t.originalLanguage,
-        );
-        final found = <ContentItem>[];
-        for (final c in candidates) {
-          // Nom avec la bonne année : sûr. Sans année : on vérifie (évite de
-          // confondre deux films du même titre, ex. "L'Odyssée").
-          if (c.$2 != null || await _sameMovie(c.$1, t)) found.add(c.$1);
-        }
-        if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
-      }
+    for (var i = 0; i < list.length; i++) {
+      final item = items[i];
       if (item != null) {
         if (!seen.add('${item.contentType.name}|${item.id}')) continue;
-        out.add(DiscoveryEntry(t, item));
+        out.add(DiscoveryEntry(list[i], item));
       } else if (keepMissing) {
-        out.add(DiscoveryEntry(t, null));
+        out.add(DiscoveryEntry(list[i], null));
       }
     }
     return out;
@@ -81,47 +116,47 @@ class DiscoveryService {
   static final Map<String, bool> _verified = {};
 
   /// Le film de l'abonnement (nom sans année) est-il bien ce film TMDB ?
-  static Future<bool> _sameMovie(ContentItem item, TmdbItem t) async {
+  static Future<bool> _sameMovie(ContentItem item, TmdbItem t, double score) async {
     final key = '${item.id}|${t.id}';
     final cached = _verified[key];
     if (cached != null) return cached;
-    var result = false;
+
+    // 1. Même affiche TMDB → c'est le même film.
+    final icon = item.imagePath;
+    final poster = t.posterUrl;
+    if (poster != null && icon.contains('/t/p/') && icon.split('/').last == poster.split('/').last) {
+      return _verified[key] = true;
+    }
+
+    // 2. Film qui n'est pas récent + titre très ressemblant : on accepte tout
+    //    de suite (les homonymes posent surtout problème pour les nouveautés).
+    final ty = int.tryParse(t.year ?? '');
+    final old = ty != null && ty < DateTime.now().year - 2;
+    if (old && score >= 0.8) return _verified[key] = true;
+
+    // 3. Sinon : fiche du fournisseur (identifiant TMDB ou année), avec un
+    //    délai maximum pour ne pas bloquer l'affichage.
+    var result = old;
     try {
-      // 1. Même affiche TMDB → c'est le même film.
-      final icon = item.imagePath;
-      final poster = t.posterUrl;
-      if (poster != null && icon.contains('/t/p/')) {
-        final a = icon.split('/').last;
-        final b = poster.split('/').last;
-        if (a == b) {
-          _verified[key] = true;
-          return true;
-        }
-      }
-      // 2. Fiche du fournisseur : identifiant TMDB ou année de sortie.
       final repo = AppState.xtreamCodeRepository;
-      final info = repo == null ? null : await repo.getVodInfo(item.id);
+      final info = repo == null
+          ? null
+          : await repo.getVodInfo(item.id).timeout(const Duration(seconds: 5));
       final data = info?['info'] is Map ? info!['info'] as Map : info;
       final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');
-      if (tmdbId != null && tmdbId > 0) {
-        result = tmdbId == t.id;
-      } else {
-        final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';
-        final y = RegExp(r'(19|20)\d{2}').firstMatch(release)?.group(0);
-        if (y != null && t.year != null) {
-          result = (int.parse(y) - int.parse(t.year!)).abs() <= 1;
-        } else {
-          // Aucune info : on n'accepte que les films anciens (les titres
-          // récents sont trop souvent des homonymes).
-          final ty = int.tryParse(t.year ?? '');
-          result = ty != null && ty < DateTime.now().year - 2;
-        }
+      final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';
+      final y = RegExp(r'(19|20)\d{2}').firstMatch(release)?.group(0);
+      if (tmdbId != null && tmdbId > 0 && tmdbId == t.id) {
+        result = true;
+      } else if (y != null && ty != null) {
+        result = (int.parse(y) - ty).abs() <= 1;
+      } else if (tmdbId != null && tmdbId > 0) {
+        result = false;
       }
     } catch (_) {
-      result = false;
+      // Serveur lent : on garde la règle "film pas récent".
     }
-    _verified[key] = result;
-    return result;
+    return _verified[key] = result;
   }
 
   static Future<List<DiscoveryEntry>> _available(Future<List<TmdbItem>> f) async =>
@@ -191,10 +226,12 @@ class DiscoveryService {
   }) async {
     final list = <TmdbItem>[];
     if (chronological && saga.chronology.isNotEmpty) {
-      for (final c in saga.chronology) {
-        final t = await _tmdb.searchItem(c.$1, isTv: saga.isTv, year: '${c.$2}');
-        if (t != null) list.add(t);
-      }
+      final found = await pool(
+        saga.chronology,
+        6,
+        ((String, int) c) => _tmdb.searchItem(c.$1, isTv: saga.isTv, year: '${c.$2}'),
+      );
+      list.addAll(found.whereType<TmdbItem>());
       return match(list, keepMissing: true);
     }
     if (saga.collectionQuery != null) {
@@ -202,9 +239,9 @@ class DiscoveryService {
       for (final extra in saga.extraCollections) {
         list.addAll(await _tmdb.collectionByName(extra));
       }
-      for (final title in saga.titles) {
-        final t = await _tmdb.searchItem(title, isTv: saga.isTv);
-        if (t != null && !list.any((x) => x.id == t.id)) list.add(t);
+      final extra = await pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
+      for (final t in extra.whereType<TmdbItem>()) {
+        if (!list.any((x) => x.id == t.id)) list.add(t);
       }
       list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     } else if (saga.companyQuery != null) {
@@ -221,10 +258,8 @@ class DiscoveryService {
         isTv: saga.isTv,
       ));
     } else {
-      for (final title in saga.titles) {
-        final t = await _tmdb.searchItem(title, isTv: saga.isTv);
-        if (t != null) list.add(t);
-      }
+      final found = await pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
+      list.addAll(found.whereType<TmdbItem>());
     }
     return match(list, keepMissing: true);
   }
@@ -278,21 +313,26 @@ class DiscoveryService {
 
     final list = <TmdbItem>[];
     final yearsById = <int, List<int>>{};
-    for (final title in order) {
-      final t = await _tmdb.searchItem(
+    final found = await pool(
+      order,
+      6,
+      (String title) => _tmdb.searchItem(
         title,
         isTv: award.isTv,
         year: award.isTv ? null : '${releaseYear[title]}',
-      );
+      ),
+    );
+    for (var i = 0; i < order.length; i++) {
+      final t = found[i];
       if (t != null) {
         list.add(t);
-        yearsById[t.id] = years[title]!..sort();
+        yearsById[t.id] = years[order[i]]!..sort();
       }
     }
     final matched = await match(list, keepMissing: true);
 
     final omdb = await OmdbService.instance.getApiKey() != null;
-    return Future.wait(matched.map((e) async {
+    return pool(matched, 6, (DiscoveryEntry e) async {
       final ys = yearsById[e.tmdb.id] ?? const <int>[];
       int? wins;
       if (omdb) {
@@ -304,7 +344,7 @@ class DiscoveryService {
         sortYear: ys.isEmpty ? null : ys.last,
         wins: wins,
       );
-    }));
+    });
   }
 
 

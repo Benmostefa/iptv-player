@@ -266,6 +266,43 @@ class TitleNormalizer {
     }
   }
 
+  /// Titres à essayer pour chercher sur TMDB. Gère les noms bilingues
+  /// "Titre FR - Titre EN" ou "Titre FR 1 Titre EN" et les numéros ajoutés.
+  static List<String> searchQueries(String raw) {
+    final title = parse(raw).title;
+    final out = <String>[];
+    void add(String t) {
+      final c = t.replaceAll(RegExp(r'\s+'), ' ').replaceAll(RegExp(r'^[\s\-:]+|[\s\-:]+$'), '').trim();
+      if (c.length >= 2 && !out.contains(c)) out.add(c);
+    }
+
+    // "Titre FR - Titre EN"
+    final dash = title.split(RegExp(r'\s[-–]\s'));
+    if (dash.length >= 2) {
+      add(dash.first);
+      add(dash.sublist(1).join(' - '));
+    }
+    // "Titre FR ... Titre EN" : le premier mot revient une 2e fois.
+    final words = title.split(' ');
+    if (words.length >= 4) {
+      final first = words.first.toLowerCase();
+      for (var i = 2; i < words.length; i++) {
+        if (words[i].toLowerCase() == first) {
+          add(words.sublist(0, i).join(' '));
+          add(words.sublist(i).join(' '));
+          break;
+        }
+      }
+    }
+    add(title);
+    // Sans le numéro ajouté par le fournisseur ("Harry Potter 1 à l'école").
+    for (final q in [...out]) {
+      final noNum = q.replaceAll(RegExp(r'(?<=\s)\d{1,2}(?=\s)'), ' ');
+      add(noNum);
+    }
+    return out;
+  }
+
   static const _accents = {
     'à': 'a', 'á': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a', 'å': 'a', 'æ': 'ae',
     'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'ì': 'i', 'í': 'i',
