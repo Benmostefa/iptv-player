@@ -18,6 +18,11 @@ class _Entry<T> {
 
   List<String>? _tokens;
   List<String> get tokens => _tokens ??= CatalogIndex.tokensOf(key);
+
+  List<List<String>>? _segments;
+
+  /// Noms bilingues "Titre FR Titre EN" coupés en deux morceaux.
+  List<List<String>> get segments => _segments ??= CatalogIndex.segmentsOf(tokens);
 }
 
 /// Index en mémoire de tout le catalogue films / séries de la playlist
@@ -30,6 +35,46 @@ class CatalogIndex {
   static Map<String, List<_Entry<VodStream>>> _movies = {};
   static Map<String, List<_Entry<SeriesStream>>> _series = {};
   static Map<int, List<_Entry<VodStream>>> _moviesByYear = {};
+  static Map<String, List<_Entry<VodStream>>> _moviesByFirst = {};
+  static Map<String, List<_Entry<SeriesStream>>> _seriesByFirst = {};
+
+  /// Coupe "harry potter 1 ecole sorciers harry potter philosophers stone"
+  /// en ["harry potter 1 ecole sorciers", "harry potter philosophers stone"].
+  static List<List<String>> segmentsOf(List<String> tokens) {
+    if (tokens.length < 4) return [tokens];
+    final first = tokens.first;
+    final out = <List<String>>[];
+    var current = <String>[];
+    for (var i = 0; i < tokens.length; i++) {
+      if (i > 0 && tokens[i] == first && current.length >= 2) {
+        out.add(current);
+        current = <String>[];
+      }
+      current.add(tokens[i]);
+    }
+    out.add(current);
+    return out.length > 1 ? [tokens, ...out] : [tokens];
+  }
+
+  static final _number = RegExp(r'^\d{1,2}$');
+
+  /// Meilleure ressemblance entre un titre cherché et un nom du catalogue
+  /// (en testant chaque morceau d'un nom bilingue).
+  static double bestScore(List<String> target, List<List<String>> segments) {
+    final targetHasNumber = target.any(_number.hasMatch);
+    var best = 0.0;
+    for (var seg in segments) {
+      // "Harry Potter 1 à l'école des sorciers" : le numéro ajouté par le
+      // fournisseur ne compte pas (seulement pour les titres assez longs).
+      if (!targetHasNumber) {
+        final words = seg.where((t) => !_number.hasMatch(t)).toList();
+        if (words.length >= 3) seg = words;
+      }
+      final sc = similarity(target, seg);
+      if (sc > best) best = sc;
+    }
+    return best;
+  }
 
   // ---- Comparaison souple des titres -------------------------------
   // "Transformers 2 : La Revanche" ≈ "Transformers : La Revanche",
@@ -61,6 +106,8 @@ class CatalogIndex {
     _movies = {};
     _series = {};
     _moviesByYear = {};
+    _moviesByFirst = {};
+    _seriesByFirst = {};
     _loading = null;
   }
 
@@ -98,10 +145,18 @@ class CatalogIndex {
         _movies = movieMap;
         _series = seriesMap;
         _moviesByYear = {};
+        _moviesByFirst = {};
+        _seriesByFirst = {};
         for (final list in movieMap.values) {
           for (final e in list) {
             final y = int.tryParse(e.year ?? '');
             if (y != null) _moviesByYear.putIfAbsent(y, () => []).add(e);
+            if (e.tokens.isNotEmpty) _moviesByFirst.putIfAbsent(e.tokens.first, () => []).add(e);
+          }
+        }
+        for (final list in seriesMap.values) {
+          for (final e in list) {
+            if (e.tokens.isNotEmpty) _seriesByFirst.putIfAbsent(e.tokens.first, () => []).add(e);
           }
         }
       }
@@ -216,26 +271,28 @@ class CatalogIndex {
       if (out.isNotEmpty) return out;
     }
 
-    // 3. Titre proche, même année (sous-titre, numéro, article différents).
-    final targets = titles.map((t) => tokensOf(TitleNormalizer.normalizeKey(t))).toList();
-    var bestScore = 0.0;
-    String? bestKey;
-    for (var yy = y - 1; yy <= y + 1; yy++) {
-      for (final e in _moviesByYear[yy] ?? const <_Entry<VodStream>>[]) {
-        for (final tk in targets) {
-          final sc = similarity(tk, e.tokens);
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestKey = e.key;
-          }
+    // 3. Titre proche (sous-titre, numéro, article différents, ou nom
+    //    bilingue "Titre FR Titre EN"). Même année si elle est connue ;
+    //    sans année, la vérification se fait ensuite (affiche / fiche).
+    final targets = titles
+        .map((t) => tokensOf(TitleNormalizer.normalizeKey(t)))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final scored = <(_Entry<VodStream>, double)>[];
+    var top = 0.0;
+    for (final tk in targets) {
+      for (final e in _moviesByFirst[tk.first] ?? const <_Entry<VodStream>>[]) {
+        final ey = int.tryParse(e.year ?? '');
+        if (ey != null && (ey - y).abs() > 1) continue;
+        final sc = bestScore(tk, e.segments);
+        if (sc >= 0.6) {
+          scored.add((e, sc));
+          if (sc > top) top = sc;
         }
       }
     }
-    if (bestKey != null && bestScore >= 0.6) {
-      for (final e in _movies[bestKey] ?? const <_Entry<VodStream>>[]) {
-        final ey = int.tryParse(e.year ?? '');
-        if (ey != null && (ey - y).abs() <= 1) add(e);
-      }
+    for (final c in scored) {
+      if (c.$2 >= top - 0.05) add(c.$1);
     }
     return out;
   }
@@ -253,25 +310,25 @@ class CatalogIndex {
     }
     if (out.isNotEmpty) return out;
 
-    // Titre proche (au moins 2 mots significatifs, très ressemblant).
+    // Titre proche (au moins 2 mots significatifs, très ressemblant),
+    // y compris les noms bilingues "Titre FR Titre EN".
     final targets = titles
         .map((t) => tokensOf(TitleNormalizer.normalizeKey(t)))
         .where((t) => t.length >= 2)
         .toList();
     if (targets.isEmpty) return out;
-    var bestScore = 0.0;
+    var best = 0.0;
     String? bestKey;
-    for (final list in _series.values) {
-      final e = list.first;
-      for (final tk in targets) {
-        final sc = similarity(tk, e.tokens);
-        if (sc > bestScore) {
-          bestScore = sc;
+    for (final tk in targets) {
+      for (final e in _seriesByFirst[tk.first] ?? const <_Entry<SeriesStream>>[]) {
+        final sc = bestScore(tk, e.segments);
+        if (sc > best) {
+          best = sc;
           bestKey = e.key;
         }
       }
     }
-    if (bestKey != null && bestScore >= 0.75) {
+    if (bestKey != null && best >= 0.75) {
       for (final e in _series[bestKey]!) {
         if (seen.add(e.item.seriesId)) out.add(seriesToItem(e.item));
       }
