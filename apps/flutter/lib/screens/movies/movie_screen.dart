@@ -1247,7 +1247,11 @@ class _MovieScreenState extends State<MovieScreen> {
     return FilledButton.tonalIcon(
       onPressed: () => _openTrailer(context),
       icon: const Icon(Icons.ondemand_video),
-      label: Text(context.loc.trailer),
+      label: Text(
+        _tmdb?.trailerKey != null && _tmdb!.trailerIsLocal
+            ? '${context.loc.trailer} (VF)'
+            : context.loc.trailer,
+      ),
       style: FilledButton.styleFrom(
         backgroundColor: Colors.red.withOpacity(0.2),
         foregroundColor: Colors.white,
@@ -1352,10 +1356,17 @@ class _MovieScreenState extends State<MovieScreen> {
       return;
     }
 
+    // Bande-annonce : VF (TMDB) d'abord, puis celle du fournisseur, puis VO.
     final providerTrailer = vod.youtubeTrailer;
-    final trailerKey = (providerTrailer != null && providerTrailer.isNotEmpty)
-        ? providerTrailer
-        : _tmdb?.trailerKey;
+    final tmdbTrailer = _tmdb?.trailerKey;
+    final String? trailerKey;
+    if (tmdbTrailer != null && _tmdb!.trailerIsLocal) {
+      trailerKey = tmdbTrailer;
+    } else if (providerTrailer != null && providerTrailer.isNotEmpty) {
+      trailerKey = providerTrailer;
+    } else {
+      trailerKey = tmdbTrailer;
+    }
     final languageCode = Localizations.localeOf(context).languageCode;
 
     final String urlString;
@@ -1363,7 +1374,7 @@ class _MovieScreenState extends State<MovieScreen> {
       urlString = 'https://www.youtube.com/watch?v=$trailerKey';
     } else {
       final query = Uri.encodeQueryComponent(
-        '${widget.contentItem.name} trailer $languageCode',
+        '${TitleNormalizer.parse(widget.contentItem.name).title} ${languageCode == 'fr' ? 'bande annonce VF' : 'trailer'}',
       );
       urlString = 'https://www.youtube.com/results?search_query=$query';
     }

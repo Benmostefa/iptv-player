@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/discovery/tmdb_info_screen.dart';
 import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
@@ -195,7 +196,13 @@ class InfoPosterTile extends StatelessWidget {
       width: width,
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: available ? () => navigateByContentType(context, entry.item!) : null,
+        // Disponible : on ouvre la fiche ; sinon la fiche d'information.
+        onTap: available
+            ? () => navigateByContentType(context, entry.item!)
+            : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => TmdbInfoScreen(item: entry.tmdb)),
+                ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -437,6 +444,190 @@ class DiscoveryGrid extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Tuile avec image du film en fond, dégradé et logo du titre (sagas,
+/// récompenses). Sans image, retombe sur un fond coloré avec le nom.
+class ArtTile extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final String? backdropUrl;
+  final String? logoUrl;
+  final Color color;
+  final VoidCallback onTap;
+  final IconData? badgeIcon;
+  final Color? titleColor;
+
+  const ArtTile({
+    super.key,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.backdropUrl,
+    this.logoUrl,
+    this.color = const Color(0xFF1E3A5F),
+    this.badgeIcon,
+    this.titleColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Material(
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        color: color,
+        child: InkWell(
+          onTap: onTap,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (backdropUrl != null)
+                CachedNetworkImage(imageUrl: backdropUrl!, fit: BoxFit.cover)
+              else
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [color, Color.lerp(color, Colors.black, 0.6)!],
+                    ),
+                  ),
+                ),
+              // Dégradé pour faire ressortir le logo / le texte.
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Color(0xE6000000), Color(0x33000000)],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (logoUrl != null)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                          child: CachedNetworkImage(
+                            imageUrl: logoUrl!,
+                            fit: BoxFit.contain,
+                            errorWidget: (_, __, ___) => _titleText(),
+                          ),
+                        ),
+                      )
+                    else
+                      Expanded(child: Center(child: _titleText())),
+                    if (subtitle != null)
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              if (badgeIcon != null)
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: Icon(badgeIcon, color: titleColor ?? Colors.white, size: 22),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _titleText() => Text(
+        title.toUpperCase(),
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        style: TextStyle(
+          color: titleColor ?? Colors.white,
+          fontWeight: FontWeight.w900,
+          fontSize: 20,
+          letterSpacing: 1.5,
+          shadows: const [Shadow(blurRadius: 8, color: Colors.black)],
+        ),
+      );
+}
+
+/// Tuile de marque : logo (blanc ou d'origine) sur la couleur de la marque,
+/// qui remplit tout le rectangle.
+class BrandTile extends StatelessWidget {
+  final String name;
+  final String? logoUrl;
+  final Color color;
+  final Color? tint;
+  final VoidCallback onTap;
+
+  const BrandTile({
+    super.key,
+    required this.name,
+    required this.onTap,
+    this.logoUrl,
+    this.color = const Color(0xFF1A1A1A),
+    this.tint = Colors.white,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Center(
+      child: Text(
+        name,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: tint ?? Colors.white,
+          fontWeight: FontWeight.w900,
+          fontSize: 20,
+        ),
+      ),
+    );
+    Widget logo = logoUrl == null
+        ? text
+        : CachedNetworkImage(
+            imageUrl: logoUrl!,
+            fit: BoxFit.contain,
+            errorWidget: (_, __, ___) => text,
+          );
+    if (logoUrl != null && tint != null) {
+      logo = ColorFiltered(
+        colorFilter: ColorFilter.mode(tint!, BlendMode.srcIn),
+        child: logo,
+      );
+    }
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: Material(
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color.lerp(color, Colors.white, 0.08)!, color, Color.lerp(color, Colors.black, 0.35)!],
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
+              child: logo,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

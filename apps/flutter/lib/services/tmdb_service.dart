@@ -37,6 +37,9 @@ class TmdbDetails {
   final List<TmdbPerson> cast;
   final List<String> directors;
   final String? trailerKey;
+
+  /// Vrai si la bande-annonce est dans la langue de l'appli (VF).
+  final bool trailerIsLocal;
   final List<String> composers;
   final List<TmdbCompany> companies;
   final int? collectionId;
@@ -59,6 +62,7 @@ class TmdbDetails {
     required this.cast,
     required this.directors,
     this.trailerKey,
+    this.trailerIsLocal = false,
     this.composers = const [],
     this.companies = const [],
     this.collectionId,
@@ -306,11 +310,23 @@ class TmdbService {
         .whereType<Map<String, dynamic>>()
         .where((v) => v['site'] == 'YouTube')
         .toList();
-    final t = videos.firstWhere(
-      (v) => v['type'] == 'Trailer',
-      orElse: () => videos.isNotEmpty ? videos.first : <String, dynamic>{},
-    );
-    trailer = t['key'] as String?;
+    // Bande-annonce : VF d'abord, sinon VO (anglais), sinon n'importe laquelle.
+    final lang = language.split('-').first;
+    int score(Map<String, dynamic> v) {
+      var sc = 0;
+      if (v['iso_639_1'] == lang) sc += 100;
+      if (v['iso_639_1'] == 'en') sc += 40;
+      if (v['type'] == 'Trailer') sc += 20;
+      if (v['type'] == 'Teaser') sc += 10;
+      if (v['official'] == true) sc += 5;
+      return sc;
+    }
+    videos.sort((a, b) => score(b).compareTo(score(a)));
+    String? trailerLang;
+    if (videos.isNotEmpty) {
+      trailer = videos.first['key'] as String?;
+      trailerLang = videos.first['iso_639_1'] as String?;
+    }
 
     int? runtime = data['runtime'] as int?;
     if (runtime == null && isTv) {
@@ -364,6 +380,7 @@ class TmdbService {
       cast: cast,
       directors: directors,
       trailerKey: trailer,
+      trailerIsLocal: trailerLang == lang,
       composers: composers,
       companies: companies,
       collectionId: collection is Map ? collection['id'] as int? : null,
@@ -548,6 +565,47 @@ class TmdbService {
         .toList();
     list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     return list;
+  }
+
+  final Map<String, String?> _logoCache = {};
+
+  /// Logo du titre (PNG transparent) : français, sinon anglais, sinon autre.
+  Future<String?> titleLogo(int id, {required bool isTv}) async {
+    final key = '${isTv ? 'tv' : 'movie'}:$id';
+    if (_logoCache.containsKey(key)) return _logoCache[key];
+    final lang = language.split('-').first;
+    final data = await _get('/${isTv ? 'tv' : 'movie'}/$id/images', {
+      'include_image_language': '$lang,en,null',
+    });
+    String? url;
+    final logos = (data?['logos'] as List? ?? []).whereType<Map>().toList();
+    if (logos.isNotEmpty) {
+      int score(Map l) =>
+          (l['iso_639_1'] == lang ? 100 : l['iso_639_1'] == 'en' ? 50 : 0) +
+          (((l['vote_average'] as num?) ?? 0) * 2).round();
+      logos.sort((a, b) => score(b).compareTo(score(a)));
+      final path = logos.first['file_path'] as String?;
+      if (path != null && !path.endsWith('.svg')) url = '$_img/w500$path';
+    }
+    _logoCache[key] = url;
+    return url;
+  }
+
+  /// Image de fond d'une collection (saga).
+  Future<({String? backdrop, int? firstId})> collectionArt(String query) async {
+    final search = await _get('/search/collection', {'query': query});
+    final results = search?['results'];
+    if (results is! List || results.isEmpty || results.first is! Map) {
+      return (backdrop: null, firstId: null);
+    }
+    final first = results.first as Map;
+    final parts = first['id'] is int ? await collectionParts(first['id'] as int) : <TmdbItem>[];
+    // Le film le plus récent sert de vitrine (logo + image).
+    final showcase = parts.isNotEmpty ? parts.last : null;
+    return (
+      backdrop: _image(first['backdrop_path'], 'w1280') ?? showcase?.backdropUrl,
+      firstId: showcase?.id,
+    );
   }
 
   final Map<String, TmdbCompany?> _companyCache = {};

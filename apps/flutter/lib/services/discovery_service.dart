@@ -1,5 +1,6 @@
 import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
+import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/catalog_index.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
@@ -35,7 +36,13 @@ class DiscoveryService {
         final found = await CatalogIndex.findSeries(titles);
         if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
       } else {
-        final found = await CatalogIndex.findMovies(titles, year: t.year);
+        final candidates = await CatalogIndex.movieCandidates(titles, year: t.year);
+        final found = <ContentItem>[];
+        for (final c in candidates) {
+          // Nom avec la bonne année : sûr. Sans année : on vérifie (évite de
+          // confondre deux films du même titre, ex. "L'Odyssée").
+          if (c.$2 != null || await _sameMovie(c.$1, t)) found.add(c.$1);
+        }
         if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
       }
       if (item != null) {
@@ -46,6 +53,52 @@ class DiscoveryService {
       }
     }
     return out;
+  }
+
+  static final Map<String, bool> _verified = {};
+
+  /// Le film de l'abonnement (nom sans année) est-il bien ce film TMDB ?
+  static Future<bool> _sameMovie(ContentItem item, TmdbItem t) async {
+    final key = '${item.id}|${t.id}';
+    final cached = _verified[key];
+    if (cached != null) return cached;
+    var result = false;
+    try {
+      // 1. Même affiche TMDB → c'est le même film.
+      final icon = item.imagePath;
+      final poster = t.posterUrl;
+      if (poster != null && icon.contains('/t/p/')) {
+        final a = icon.split('/').last;
+        final b = poster.split('/').last;
+        if (a == b) {
+          _verified[key] = true;
+          return true;
+        }
+      }
+      // 2. Fiche du fournisseur : identifiant TMDB ou année de sortie.
+      final repo = AppState.xtreamCodeRepository;
+      final info = repo == null ? null : await repo.getVodInfo(item.id);
+      final data = info?['info'] is Map ? info!['info'] as Map : info;
+      final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');
+      if (tmdbId != null && tmdbId > 0) {
+        result = tmdbId == t.id;
+      } else {
+        final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';
+        final y = RegExp(r'(19|20)\d{2}').firstMatch(release)?.group(0);
+        if (y != null && t.year != null) {
+          result = (int.parse(y) - int.parse(t.year!)).abs() <= 1;
+        } else {
+          // Aucune info : on n'accepte que les films anciens (les titres
+          // récents sont trop souvent des homonymes).
+          final ty = int.tryParse(t.year ?? '');
+          result = ty != null && ty < DateTime.now().year - 2;
+        }
+      }
+    } catch (_) {
+      result = false;
+    }
+    _verified[key] = result;
+    return result;
   }
 
   static Future<List<DiscoveryEntry>> _available(Future<List<TmdbItem>> f) async =>
@@ -159,7 +212,59 @@ class DiscoveryService {
     return match(list, keepMissing: true);
   }
 
+  /// Image + logo pour la tuile d'une saga.
+  static final Map<String, Future<({String? backdrop, String? logo})>> _sagaArt = {};
+
+  static Future<({String? backdrop, String? logo})> sagaArt(SagaDef saga) =>
+      _sagaArt[saga.name + saga.isTv.toString()] ??= _loadSagaArt(saga);
+
+  static Future<({String? backdrop, String? logo})> _loadSagaArt(SagaDef saga) async {
+    if (!await _tmdb.isConfigured) return (backdrop: null, logo: null);
+    if (saga.collectionQuery != null) {
+      final art = await _tmdb.collectionArt(saga.collectionQuery!);
+      final logo = art.firstId == null ? null : await _tmdb.titleLogo(art.firstId!, isTv: false);
+      return (backdrop: art.backdrop, logo: logo);
+    }
+    if (saga.companyQuery != null) {
+      final company = await _tmdb.searchCompany(saga.companyQuery!);
+      if (company == null) return (backdrop: null, logo: null);
+      final list = await _tmdb.fetchList(
+        '/discover/${saga.isTv ? 'tv' : 'movie'}',
+        params: {'with_companies': '${company.id}', 'sort_by': 'popularity.desc'},
+        isTv: saga.isTv,
+      );
+      return (
+        backdrop: list.where((t) => t.backdropUrl != null).firstOrNullSafe?.backdropUrl,
+        logo: company.logoUrl,
+      );
+    }
+    if (saga.titles.isNotEmpty) {
+      final t = await _tmdb.searchItem(saga.titles.first, isTv: saga.isTv);
+      if (t == null) return (backdrop: null, logo: null);
+      return (backdrop: t.backdropUrl, logo: await _tmdb.titleLogo(t.id, isTv: saga.isTv));
+    }
+    return (backdrop: null, logo: null);
+  }
+
+  /// Image du dernier lauréat pour la tuile d'une récompense.
+  static final Map<String, Future<String?>> _awardArt = {};
+
+  static Future<String?> awardArt(AwardDef award) =>
+      _awardArt[award.name + award.subtitle] ??= () async {
+        if (!await _tmdb.isConfigured || award.winners.isEmpty) return null;
+        final w = award.winners.first;
+        final t = await _tmdb.searchItem(w.$1, isTv: award.isTv, year: award.isTv ? null : '${w.$2}');
+        return t?.backdropUrl;
+      }();
+
   /// Films de la même saga qu'un film donné.
   static Future<List<DiscoveryEntry>> collection(int collectionId) async =>
       match(await _tmdb.collectionParts(collectionId), keepMissing: true);
+}
+
+extension _FirstOrNull<T> on Iterable<T> {
+  T? get firstOrNullSafe {
+    final it = iterator;
+    return it.moveNext() ? it.current : null;
+  }
 }

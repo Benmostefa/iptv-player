@@ -32,7 +32,21 @@ class StudioDef {
   final bool isTv;
   final String? companyQuery; // films : recherche par nom
   final int? networkId; // séries : identifiant TMDB de la chaîne
-  const StudioDef(this.name, {this.isTv = false, this.companyQuery, this.networkId});
+
+  /// Couleur de fond de la tuile (couleur de la marque).
+  final Color color;
+
+  /// Couleur appliquée au logo (blanc en général) ; null = couleurs d'origine.
+  final Color? tint;
+
+  const StudioDef(
+    this.name, {
+    this.isTv = false,
+    this.companyQuery,
+    this.networkId,
+    this.color = const Color(0xFF1A1A1A),
+    this.tint = Colors.white,
+  });
 }
 
 /// Palmarès d'une récompense.
@@ -135,39 +149,39 @@ class DiscoveryCatalog {
   ];
 
   static const movieStudios = <StudioDef>[
-    StudioDef('Studio Ghibli', companyQuery: 'Studio Ghibli'),
-    StudioDef('Pixar', companyQuery: 'Pixar'),
-    StudioDef('Disney', companyQuery: 'Walt Disney Pictures'),
-    StudioDef('Marvel Studios', companyQuery: 'Marvel Studios'),
-    StudioDef('DreamWorks Animation', companyQuery: 'DreamWorks Animation'),
-    StudioDef('Illumination', companyQuery: 'Illumination'),
-    StudioDef('Lucasfilm', companyQuery: 'Lucasfilm Ltd.'),
-    StudioDef('Warner Bros.', companyQuery: 'Warner Bros. Pictures'),
-    StudioDef('Paramount', companyQuery: 'Paramount Pictures'),
-    StudioDef('Universal', companyQuery: 'Universal Pictures'),
-    StudioDef('Columbia', companyQuery: 'Columbia Pictures'),
-    StudioDef('20th Century', companyQuery: '20th Century Studios'),
-    StudioDef('Legendary', companyQuery: 'Legendary Pictures'),
-    StudioDef('A24', companyQuery: 'A24'),
-    StudioDef('Blumhouse', companyQuery: 'Blumhouse Productions'),
-    StudioDef('Gaumont', companyQuery: 'Gaumont'),
-    StudioDef('Pathé', companyQuery: 'Pathé'),
-    StudioDef('Netflix', companyQuery: 'Netflix'),
+    StudioDef('Studio Ghibli', companyQuery: 'Studio Ghibli', color: Color(0xFF2C6FB7)),
+    StudioDef('Pixar', companyQuery: 'Pixar', color: Color(0xFF0F1A2B)),
+    StudioDef('Disney', companyQuery: 'Walt Disney Pictures', color: Color(0xFF0B1F4D)),
+    StudioDef('Marvel Studios', companyQuery: 'Marvel Studios', color: Color(0xFFEC1D24)),
+    StudioDef('DreamWorks Animation', companyQuery: 'DreamWorks Animation', color: Color(0xFF0B3D91)),
+    StudioDef('Illumination', companyQuery: 'Illumination', color: Color(0xFFF6C700), tint: Colors.black),
+    StudioDef('Lucasfilm', companyQuery: 'Lucasfilm Ltd.', color: Color(0xFF000000)),
+    StudioDef('Warner Bros.', companyQuery: 'Warner Bros. Pictures', color: Color(0xFF0047AB)),
+    StudioDef('Paramount', companyQuery: 'Paramount Pictures', color: Color(0xFF0A3D91)),
+    StudioDef('Universal', companyQuery: 'Universal Pictures', color: Color(0xFF101010)),
+    StudioDef('Columbia', companyQuery: 'Columbia Pictures', color: Color(0xFF5A1A1A)),
+    StudioDef('20th Century', companyQuery: '20th Century Studios', color: Color(0xFF1F1F1F)),
+    StudioDef('Legendary', companyQuery: 'Legendary Pictures', color: Color(0xFF2B2B2B)),
+    StudioDef('A24', companyQuery: 'A24', color: Color(0xFF000000)),
+    StudioDef('Blumhouse', companyQuery: 'Blumhouse Productions', color: Color(0xFF000000)),
+    StudioDef('Gaumont', companyQuery: 'Gaumont', color: Color(0xFFC8102E)),
+    StudioDef('Pathé', companyQuery: 'Pathé', color: Color(0xFFFFCC00), tint: Colors.black),
+    StudioDef('Netflix', companyQuery: 'Netflix', color: Color(0xFF141414), tint: null),
   ];
 
   static const seriesStudios = <StudioDef>[
-    StudioDef('Netflix', isTv: true, networkId: 213),
-    StudioDef('HBO', isTv: true, networkId: 49),
-    StudioDef('Apple TV', isTv: true, networkId: 2552),
-    StudioDef('Disney+', isTv: true, networkId: 2739),
-    StudioDef('Prime Video', isTv: true, networkId: 1024),
-    StudioDef('Canal+', isTv: true, networkId: 285),
-    StudioDef('FX', isTv: true, networkId: 88),
-    StudioDef('AMC', isTv: true, networkId: 174),
-    StudioDef('Hulu', isTv: true, networkId: 453),
-    StudioDef('Paramount+', isTv: true, networkId: 4330),
-    StudioDef('Showtime', isTv: true, networkId: 67),
-    StudioDef('BBC One', isTv: true, networkId: 4),
+    StudioDef('Netflix', isTv: true, networkId: 213, color: Color(0xFF141414), tint: null),
+    StudioDef('HBO', isTv: true, networkId: 49, color: Color(0xFF5822B4)),
+    StudioDef('Apple TV', isTv: true, networkId: 2552, color: Color(0xFF000000)),
+    StudioDef('Disney+', isTv: true, networkId: 2739, color: Color(0xFF0E1A3D)),
+    StudioDef('Prime Video', isTv: true, networkId: 1024, color: Color(0xFF00A8E1)),
+    StudioDef('Canal+', isTv: true, networkId: 285, color: Color(0xFF000000)),
+    StudioDef('FX', isTv: true, networkId: 88, color: Color(0xFF111111)),
+    StudioDef('AMC', isTv: true, networkId: 174, color: Color(0xFF111111)),
+    StudioDef('Hulu', isTv: true, networkId: 453, color: Color(0xFF0B0C0F), tint: null),
+    StudioDef('Paramount+', isTv: true, networkId: 4330, color: Color(0xFF0064FF)),
+    StudioDef('Showtime', isTv: true, networkId: 67, color: Color(0xFFB10000)),
+    StudioDef('BBC One', isTv: true, networkId: 4, color: Color(0xFF000000)),
   ];
 
   static const movieAwards = <AwardDef>[

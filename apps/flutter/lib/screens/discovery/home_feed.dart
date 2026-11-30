@@ -94,7 +94,9 @@ class _HomeFeedState extends State<HomeFeed> {
         if (_configured!)
           _futureRow(
             future: _top,
-            title: widget.isTv ? 'Top 10 des séries' : 'Top 10 des films',
+            title: widget.isTv
+                ? 'Top 10 des séries les plus regardées cette semaine'
+                : 'Top 10 des films les plus regardés cette semaine',
             icon: Icons.emoji_events,
             height: 230,
             builder: (entries) => [
@@ -130,23 +132,15 @@ class _HomeFeedState extends State<HomeFeed> {
         DiscoveryRow(
           title: 'Sagas',
           icon: Icons.collections_bookmark,
-          height: 120,
+          height: 140,
           onSeeAll: () => widget.onOpenFilter('__sagas__'),
-          children: [
-            for (final s in sagas)
-              LogoTile(
-                title: s.name,
-                color: s.color,
-                icon: Icons.movie_filter,
-                onTap: () => openSaga(context, s),
-              ),
-          ],
+          children: [for (final s in sagas) SagaTile(saga: s)],
         ),
 
         DiscoveryRow(
           title: widget.isTv ? 'Chaînes et plateformes' : 'Studios',
           icon: Icons.business,
-          height: 120,
+          height: 140,
           onSeeAll: () => widget.onOpenFilter('__studios__'),
           children: [for (final s in studios) StudioTile(studio: s)],
         ),
@@ -154,18 +148,9 @@ class _HomeFeedState extends State<HomeFeed> {
         DiscoveryRow(
           title: 'Récompenses',
           icon: Icons.military_tech,
-          height: 120,
+          height: 140,
           onSeeAll: () => widget.onOpenFilter('__awards__'),
-          children: [
-            for (final a in awards)
-              LogoTile(
-                title: a.name,
-                subtitle: a.subtitle,
-                color: a.color,
-                icon: Icons.emoji_events,
-                onTap: () => openAward(context, a),
-              ),
-          ],
+          children: [for (final a in awards) AwardTile(award: a)],
         ),
 
         if (_configured!)
@@ -446,11 +431,11 @@ class StudioTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return FutureBuilder<TmdbCompany?>(
       future: DiscoveryService.studioInfo(studio),
-      builder: (context, snap) => LogoTile(
-        title: studio.name,
+      builder: (context, snap) => BrandTile(
+        name: studio.name,
         logoUrl: snap.data?.logoUrl,
-        color: const Color(0xFF263238),
-        icon: Icons.business,
+        color: studio.color,
+        tint: studio.tint,
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
@@ -501,10 +486,7 @@ class SagasPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sagas = isTv ? DiscoveryCatalog.seriesSagas : DiscoveryCatalog.movieSagas;
-    return _TileGrid(children: [
-      for (final s in sagas)
-        LogoTile(title: s.name, color: s.color, icon: Icons.movie_filter, onTap: () => openSaga(context, s)),
-    ]);
+    return _TileGrid(children: [for (final s in sagas) SagaTile(saga: s)]);
   }
 }
 
@@ -526,16 +508,7 @@ class AwardsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final awards = isTv ? DiscoveryCatalog.seriesAwards : DiscoveryCatalog.movieAwards;
-    return _TileGrid(children: [
-      for (final a in awards)
-        LogoTile(
-          title: a.name,
-          subtitle: a.subtitle,
-          color: a.color,
-          icon: Icons.emoji_events,
-          onTap: () => openAward(context, a),
-        ),
-    ]);
+    return _TileGrid(children: [for (final a in awards) AwardTile(award: a)]);
   }
 }
 
@@ -648,13 +621,56 @@ class _TileGrid extends StatelessWidget {
     return GridView.builder(
       padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 260,
-        mainAxisExtent: 120,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
+        maxCrossAxisExtent: 340,
+        childAspectRatio: 16 / 9,
+        crossAxisSpacing: 14,
+        mainAxisSpacing: 14,
       ),
       itemCount: children.length,
       itemBuilder: (_, i) => children[i],
+    );
+  }
+}
+
+/// Tuile de saga : image du film + logo du titre.
+class SagaTile extends StatelessWidget {
+  final SagaDef saga;
+  const SagaTile({super.key, required this.saga});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<({String? backdrop, String? logo})>(
+      future: DiscoveryService.sagaArt(saga),
+      builder: (context, snap) => ArtTile(
+        title: saga.name,
+        subtitle: snap.data?.logo != null ? saga.name : null,
+        backdropUrl: snap.data?.backdrop,
+        logoUrl: snap.data?.logo,
+        color: saga.color,
+        onTap: () => openSaga(context, saga),
+      ),
+    );
+  }
+}
+
+/// Tuile de récompense : image du dernier lauréat + nom en doré.
+class AwardTile extends StatelessWidget {
+  final AwardDef award;
+  const AwardTile({super.key, required this.award});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String?>(
+      future: DiscoveryService.awardArt(award),
+      builder: (context, snap) => ArtTile(
+        title: award.name,
+        subtitle: award.subtitle,
+        backdropUrl: snap.data,
+        color: award.color,
+        badgeIcon: Icons.emoji_events,
+        titleColor: const Color(0xFFE8C766),
+        onTap: () => openAward(context, award),
+      ),
     );
   }
 }

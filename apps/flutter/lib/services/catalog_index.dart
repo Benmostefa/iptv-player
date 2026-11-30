@@ -148,6 +148,25 @@ class CatalogIndex {
     return out;
   }
 
+  /// Candidats pour un film, avec l'année trouvée dans leur nom (ou null).
+  static Future<List<(ContentItem, String?)>> movieCandidates(
+    List<String> titles, {
+    String? year,
+  }) async {
+    await ensureLoaded();
+    final seen = <String>{};
+    final out = <(ContentItem, String?)>[];
+    for (final t in titles) {
+      final key = TitleNormalizer.normalizeKey(t);
+      for (final e in _movies[key] ?? const <_Entry<VodStream>>[]) {
+        if (_yearMatches(year, e.year) && seen.add(e.item.streamId)) {
+          out.add((movieToItem(e.item), e.year));
+        }
+      }
+    }
+    return out;
+  }
+
   /// Cherche une série par titre (et titre original).
   static Future<List<ContentItem>> findSeries(List<String> titles) async {
     await ensureLoaded();
