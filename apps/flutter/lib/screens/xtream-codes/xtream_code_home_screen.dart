@@ -149,6 +149,15 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
                       : ContentType.vod,
             ),
             playlist: widget.playlist,
+            onRefresh: () => Navigator.of(context).pushAndRemoveUntil(
+              MaterialPageRoute(
+                builder: (_) => XtreamCodeDataLoaderScreen(
+                  playlist: AppState.currentPlaylist ?? widget.playlist,
+                  refreshAll: true,
+                ),
+              ),
+              (route) => false,
+            ),
             onRenewed: (updated) => Navigator.of(context).pushAndRemoveUntil(
               MaterialPageRoute(
                 builder: (_) => XtreamCodeDataLoaderScreen(playlist: updated),

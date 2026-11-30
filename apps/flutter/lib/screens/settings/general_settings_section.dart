@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/widgets/omdb_key_dialog.dart';
 import 'package:another_iptv_player/services/update_service.dart';
 import 'package:another_iptv_player/widgets/update_dialog.dart';
@@ -144,6 +145,16 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
                 );
               }
             },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.network_check),
+            title: const Text('Test de connexion'),
+            subtitle: const Text('Internet, serveur du fournisseur, abonnement et vitesse'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showConnectionTest(context),
           ),
         ),
         const SizedBox(height: 10),

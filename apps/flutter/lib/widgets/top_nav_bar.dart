@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/models/playlist_model.dart';
 import 'package:another_iptv_player/screens/actor_search_screen.dart';
 import 'package:another_iptv_player/services/app_state.dart';
@@ -13,6 +14,7 @@ class TopNavBar extends StatelessWidget {
   final VoidCallback onSearch;
   final Playlist playlist;
   final void Function(Playlist updated) onRenewed;
+  final VoidCallback onRefresh;
 
   const TopNavBar({
     super.key,
@@ -21,6 +23,7 @@ class TopNavBar extends StatelessWidget {
     required this.onSearch,
     required this.playlist,
     required this.onRenewed,
+    required this.onRefresh,
   });
 
   // Index des pages : 0 favoris/historique, 1 TV, 2 films, 3 séries, 4 réglages.
@@ -77,6 +80,16 @@ class TopNavBar extends StatelessWidget {
                   color: currentIndex == 4 ? scheme.primary : null,
                 ),
                 onPressed: () => onSelect(4),
+              ),
+              IconButton(
+                tooltip: 'Test de connexion (internet, serveur, vitesse)',
+                icon: const Icon(Icons.network_check),
+                onPressed: () => showConnectionTest(context),
+              ),
+              IconButton(
+                tooltip: 'Actualiser (recharger les films, séries et chaînes)',
+                icon: const Icon(Icons.refresh),
+                onPressed: onRefresh,
               ),
               const SizedBox(width: 8),
               ProfileButton(playlist: playlist, onRenewed: onRenewed),
