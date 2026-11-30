@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
@@ -83,7 +84,8 @@ class _DiscoveryRowState extends State<DiscoveryRow> {
             ),
           ),
           SizedBox(
-            height: widget.height,
+            // Lignes plus hautes sur les grands écrans (affiches plus grandes).
+            height: widget.height * (rowPosterWidth(context) / 145),
             child: Listener(
               onPointerSignal: (e) {
                 if (e is PointerScrollEvent && _controller.hasClients) {
@@ -404,7 +406,7 @@ class DiscoveryGrid extends StatelessWidget {
         }
         final availableCount = entries.where((e) => e.available).length;
         final width = MediaQuery.of(context).size.width;
-        final cross = (width / 170).floor().clamp(2, 10);
+        final cross = (width / 200).floor().clamp(2, 14);
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(

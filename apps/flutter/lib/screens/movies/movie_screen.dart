@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
@@ -449,12 +450,19 @@ class _MovieScreenState extends State<MovieScreen> {
                 padding: EdgeInsets.only(
                   top: isDesktop ? topPadding : topPadding + 100,
                   bottom: 100,
-                  left: 16,
+                  // Écran ultra-large : le texte à gauche, l'image à droite.
+                  left: constraints.maxWidth > 2200 ? constraints.maxWidth * 0.06 : 16,
                   right: 16,
                 ),
-                child: Center(
+                child: Align(
+                  alignment: constraints.maxWidth > 2200
+                      ? Alignment.topLeft
+                      : Alignment.topCenter,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1000),
+                    // Plus large sur les grands écrans (ex. 34" ultra-large).
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth > 2200 ? 1500 : 1000,
+                    ),
                     child: isDesktop
                         ? _buildDesktopLayout(context)
                         : _buildMobileLayout(context),
@@ -491,11 +499,13 @@ class _MovieScreenState extends State<MovieScreen> {
         KidsGuard(
           item: widget.contentItem,
           showEye: false,
-          child: CachedNetworkImage(
-            imageUrl: url,
-            fit: BoxFit.cover,
-            errorWidget: (_, __, ___) => Container(color: Colors.black),
-          ),
+          child: _backdropUrl != null
+              ? AdaptiveBackdrop(url: url, verticalAlign: -0.5)
+              : CachedNetworkImage(
+                  imageUrl: url,
+                  fit: BoxFit.cover,
+                  errorWidget: (_, __, ___) => Container(color: Colors.black),
+                ),
         ),
         // Image nette si c'est une vraie image de film ; floutée si c'est
         // seulement l'affiche agrandie.

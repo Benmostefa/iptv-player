@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/utils/image_utils.dart';
 import 'dart:async';
 
 import 'package:another_iptv_player/data/discovery_catalog.dart';
@@ -110,7 +111,7 @@ class _HomeFeedState extends State<HomeFeed> {
             onSeeAll: () => widget.onOpenFilter('__new__'),
             children: [
               for (final item in (snap.data ?? const <ContentItem>[]).take(25))
-                PosterTile(item: item),
+                PosterTile(item: item, width: rowPosterWidth(context)),
             ],
           ),
         ),
@@ -121,7 +122,8 @@ class _HomeFeedState extends State<HomeFeed> {
             title: 'Tendances du jour',
             icon: Icons.local_fire_department,
             builder: (entries) => [
-              for (final e in entries.take(25)) PosterTile(item: e.item!),
+              for (final e in entries.take(25))
+                PosterTile(item: e.item!, width: rowPosterWidth(context)),
             ],
           ),
 
@@ -172,7 +174,8 @@ class _HomeFeedState extends State<HomeFeed> {
             title: 'Les mieux notés de tous les temps',
             icon: Icons.star,
             builder: (entries) => [
-              for (final e in entries.take(30)) PosterTile(item: e.item!),
+              for (final e in entries.take(30))
+                PosterTile(item: e.item!, width: rowPosterWidth(context)),
             ],
           ),
 
@@ -278,8 +281,9 @@ class _HeroCarouselState extends State<HeroCarousel> {
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final height = (width * 0.42).clamp(260.0, 520.0);
+    final size = MediaQuery.of(context).size;
+    final maxH = (size.height * 0.58).clamp(320.0, 760.0);
+    final height = (size.width * 0.42).clamp(260.0, maxH);
     return SizedBox(
       height: height,
       child: Stack(
@@ -333,7 +337,7 @@ class _HeroSlide extends StatelessWidget {
             final hide = KidsMode.enabled.value &&
                 !KidsMode.isRevealed(item) &&
                 (KidsMode.heuristicUnsafe(item) || (KidsMode.cached(item)?.unsafe ?? false));
-            final img = CachedNetworkImage(imageUrl: t.backdropUrl!, fit: BoxFit.cover, alignment: Alignment.topCenter);
+            final img = AdaptiveBackdrop(url: t.backdropUrl!, verticalAlign: -0.6);
             return hide ? ColorFiltered(colorFilter: const ColorFilter.mode(Colors.black87, BlendMode.srcOver), child: img) : img;
           },
         ),
