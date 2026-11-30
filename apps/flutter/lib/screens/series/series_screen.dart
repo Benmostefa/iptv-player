@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
 import 'package:another_iptv_player/services/catalog_index.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
@@ -420,6 +421,10 @@ class _SeriesScreenState extends State<SeriesScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildVersionsSection(),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: FavoriteListButtons(item: widget.contentItem),
+          ),
           // Rating Bölümü
           _buildRatingSection(),
           const SizedBox(height: 20),

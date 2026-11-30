@@ -37,6 +37,11 @@ class TmdbDetails {
   final List<TmdbPerson> cast;
   final List<String> directors;
   final String? trailerKey;
+  final List<String> composers;
+  final List<TmdbCompany> companies;
+  final int? collectionId;
+  final String? collectionName;
+  final String? imdbId;
 
   TmdbDetails({
     required this.id,
@@ -54,6 +59,11 @@ class TmdbDetails {
     required this.cast,
     required this.directors,
     this.trailerKey,
+    this.composers = const [],
+    this.companies = const [],
+    this.collectionId,
+    this.collectionName,
+    this.imdbId,
   });
 
   String? get year =>
@@ -61,6 +71,42 @@ class TmdbDetails {
 
   String get pageUrl =>
       'https://www.themoviedb.org/${isTv ? 'tv' : 'movie'}/$id';
+}
+
+/// Studio / chaîne.
+class TmdbCompany {
+  final int id;
+  final String name;
+  final String? logoUrl;
+  const TmdbCompany({required this.id, required this.name, this.logoUrl});
+}
+
+/// Film ou série d'une liste TMDB (tendances, classement, saga...).
+class TmdbItem {
+  final int id;
+  final bool isTv;
+  final String title;
+  final String? originalTitle;
+  final String? date;
+  final String? posterUrl;
+  final String? backdropUrl;
+  final String? overview;
+  final double vote;
+
+  const TmdbItem({
+    required this.id,
+    required this.isTv,
+    required this.title,
+    this.originalTitle,
+    this.date,
+    this.posterUrl,
+    this.backdropUrl,
+    this.overview,
+    this.vote = 0,
+  });
+
+  String? get year =>
+      (date != null && date!.length >= 4) ? date!.substring(0, 4) : null;
 }
 
 /// Œuvre dans la filmographie d'un acteur.
@@ -215,7 +261,7 @@ class TmdbService {
     final type = isTv ? 'tv' : 'movie';
     final data = await _get('/$type/$id', {
       'language': language,
-      'append_to_response': 'credits,videos',
+      'append_to_response': 'credits,videos,external_ids',
       'include_video_language': '${language.split('-').first},en,null',
     });
     if (data == null) {
@@ -272,6 +318,31 @@ class TmdbService {
       if (rt is List && rt.isNotEmpty && rt.first is int) runtime = rt.first;
     }
 
+    final composers = <String>[];
+    for (final c in (credits['crew'] as List? ?? [])) {
+      if (c is Map &&
+          (c['job'] == 'Original Music Composer' || c['job'] == 'Music') &&
+          c['name'] is String &&
+          !composers.contains(c['name'])) {
+        composers.add(c['name']);
+      }
+    }
+    final companies = <TmdbCompany>[];
+    for (final c in (data[isTv ? 'networks' : 'production_companies'] as List? ?? [])) {
+      if (c is Map && c['id'] is int && c['name'] is String) {
+        companies.add(TmdbCompany(
+          id: c['id'] as int,
+          name: c['name'] as String,
+          logoUrl: _image(c['logo_path'], 'w185'),
+        ));
+      }
+    }
+    final collection = data['belongs_to_collection'];
+    final imdbId = (isTv
+        ? (data['external_ids'] is Map ? data['external_ids']['imdb_id'] : null)
+        : (data['imdb_id'] ??
+            (data['external_ids'] is Map ? data['external_ids']['imdb_id'] : null))) as String?;
+
     final details = TmdbDetails(
       id: id,
       isTv: isTv,
@@ -293,6 +364,11 @@ class TmdbService {
       cast: cast,
       directors: directors,
       trailerKey: trailer,
+      composers: composers,
+      companies: companies,
+      collectionId: collection is Map ? collection['id'] as int? : null,
+      collectionName: collection is Map ? collection['name'] as String? : null,
+      imdbId: imdbId,
     );
     _detailsCache[cacheKey] = details;
     return details;
@@ -366,6 +442,167 @@ class TmdbService {
     }
     list.sort((a, b) => b.popularity.compareTo(a.popularity));
     return list;
+  }
+
+  // ------------------------------------------------------------------
+  // Listes : tendances, classements, sagas, studios, prochaines sorties
+  // ------------------------------------------------------------------
+
+  final Map<String, (DateTime, List<TmdbItem>)> _listCache = {};
+
+  TmdbItem? _itemFromJson(dynamic m, {bool? isTv}) {
+    if (m is! Map) return null;
+    final id = m['id'];
+    if (id is! int) return null;
+    final mediaType = m['media_type'];
+    if (mediaType == 'person') return null;
+    final tv = isTv ?? (mediaType == 'tv' || (m['name'] != null && m['title'] == null));
+    final title = (tv ? m['name'] : m['title']) ?? m['title'] ?? m['name'];
+    if (title is! String || title.isEmpty) return null;
+    return TmdbItem(
+      id: id,
+      isTv: tv,
+      title: title,
+      originalTitle: (tv ? m['original_name'] : m['original_title']) as String?,
+      date: (tv ? m['first_air_date'] : m['release_date']) as String?,
+      posterUrl: _image(m['poster_path'], 'w342'),
+      backdropUrl: _image(m['backdrop_path'], 'w1280'),
+      overview: m['overview'] as String?,
+      vote: (m['vote_average'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  /// Récupère une liste paginée (mise en cache 6 h).
+  Future<List<TmdbItem>> fetchList(
+    String path, {
+    Map<String, String> params = const {},
+    int pages = 1,
+    bool? isTv,
+  }) async {
+    final key = '$path|$params|$pages|$language';
+    final cached = _listCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.$1) < const Duration(hours: 6)) {
+      return cached.$2;
+    }
+    if (!await isConfigured) return [];
+    final out = <TmdbItem>[];
+    final seen = <String>{};
+    for (var page = 1; page <= pages; page++) {
+      final data = await _get(path, {
+        'language': language,
+        ...params,
+        'page': '$page',
+      });
+      final results = data?['results'] ?? data?['parts'];
+      if (results is! List) break;
+      for (final r in results) {
+        final item = _itemFromJson(r, isTv: isTv);
+        if (item != null && seen.add('${item.isTv}${item.id}')) out.add(item);
+      }
+      final total = data?['total_pages'];
+      if (total is int && page >= total) break;
+    }
+    _listCache[key] = (DateTime.now(), out);
+    return out;
+  }
+
+  /// Cherche un film / une série par titre (premier résultat).
+  Future<TmdbItem?> searchItem(String title, {required bool isTv, String? year}) async {
+    Future<TmdbItem?> run(String? y) async {
+      final data = await _get('/search/${isTv ? 'tv' : 'movie'}', {
+        'query': title,
+        'language': language,
+        if (y != null) (isTv ? 'first_air_date_year' : 'year'): y,
+      });
+      final results = data?['results'];
+      if (results is! List || results.isEmpty) return null;
+      return _itemFromJson(results.first, isTv: isTv);
+    }
+
+    return await run(year) ?? (year != null ? await run(null) : null);
+  }
+
+  /// Tous les films d'une saga (collection TMDB), dans l'ordre de sortie.
+  Future<List<TmdbItem>> collectionByName(String query) async {
+    final key = 'collection|$query|$language';
+    final cached = _listCache[key];
+    if (cached != null) return cached.$2;
+    final search = await _get('/search/collection', {'query': query});
+    final results = search?['results'];
+    if (results is! List || results.isEmpty) return [];
+    final id = results.first is Map ? results.first['id'] : null;
+    if (id is! int) return [];
+    final list = await collectionParts(id);
+    _listCache[key] = (DateTime.now(), list);
+    return list;
+  }
+
+  Future<List<TmdbItem>> collectionParts(int collectionId) async {
+    final data = await _get('/collection/$collectionId', {'language': language});
+    final parts = data?['parts'];
+    if (parts is! List) return [];
+    final list = parts
+        .map((p) => _itemFromJson(p, isTv: false))
+        .whereType<TmdbItem>()
+        .toList();
+    list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
+    return list;
+  }
+
+  final Map<String, TmdbCompany?> _companyCache = {};
+
+  /// Studio par son nom (ex. "Studio Ghibli").
+  Future<TmdbCompany?> searchCompany(String name) async {
+    if (_companyCache.containsKey(name)) return _companyCache[name];
+    final data = await _get('/search/company', {'query': name});
+    final results = data?['results'];
+    TmdbCompany? company;
+    if (results is List && results.isNotEmpty) {
+      // Le nom exact d'abord, sinon celui qui a un logo.
+      Map? best;
+      for (final r in results) {
+        if (r is Map && (r['name'] as String?)?.toLowerCase() == name.toLowerCase()) {
+          best ??= r;
+          if (r['logo_path'] != null) {
+            best = r;
+            break;
+          }
+        }
+      }
+      best ??= results.first is Map ? results.first as Map : null;
+      if (best != null && best['id'] is int) {
+        company = TmdbCompany(
+          id: best['id'] as int,
+          name: (best['name'] ?? name) as String,
+          logoUrl: _image(best['logo_path'], 'w300'),
+        );
+      }
+    }
+    _companyCache[name] = company;
+    return company;
+  }
+
+  /// Chaîne / plateforme (Netflix, HBO...) par son identifiant.
+  Future<TmdbCompany?> getNetwork(int id) async {
+    final key = 'network:$id';
+    if (_companyCache.containsKey(key)) return _companyCache[key];
+    final data = await _get('/network/$id', {});
+    final c = data == null
+        ? null
+        : TmdbCompany(
+            id: id,
+            name: (data['name'] ?? '') as String,
+            logoUrl: _image(data['logo_path'], 'w300'),
+          );
+    _companyCache[key] = c;
+    return c;
+  }
+
+  /// Personne (réalisateur...) par son nom.
+  Future<TmdbPerson?> findPerson(String name) async {
+    final people = await searchPeople(name);
+    return people.isEmpty ? null : people.first;
   }
 
   /// Âge conseillé (0 = tous publics) et genre horreur, pour le mode enfants.

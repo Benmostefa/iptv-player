@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/favorite_lists.dart';
 import 'package:another_iptv_player/controllers/favorites_controller.dart';
 import 'package:another_iptv_player/models/favorite.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
@@ -23,15 +24,21 @@ class _AllFavoritesScreenState extends State<AllFavoritesScreen> {
   final _repository = FavoritesRepository();
   final Map<String, Future<ContentItem?>> _resolved = {};
 
+  /// null = Tout ; sinon Seul ou En famille.
+  FavoriteList? _list;
+
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_onChanged);
+    FavoriteLists.revision.addListener(_onChanged);
+    FavoriteLists.load().then((_) => _onChanged());
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onChanged);
+    FavoriteLists.revision.removeListener(_onChanged);
     super.dispose();
   }
 
@@ -49,10 +56,15 @@ class _AllFavoritesScreenState extends State<AllFavoritesScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    List<Favorite> filter(List<Favorite> list) => _list == null
+        ? list
+        : list
+            .where((f) => FavoriteLists.listsOf(f.contentType, f.name).contains(_list))
+            .toList();
     final tabs = <(String, IconData, List<Favorite>)>[
-      ('Films', Icons.movie, c.movieFavorites),
-      ('Séries', Icons.tv, c.seriesFavorites),
-      ('Chaînes', Icons.live_tv, c.liveStreamFavorites),
+      ('Films', Icons.movie, filter(c.movieFavorites)),
+      ('Séries', Icons.tv, filter(c.seriesFavorites)),
+      ('Chaînes', Icons.live_tv, filter(c.liveStreamFavorites)),
     ];
 
     return DefaultTabController(
@@ -60,11 +72,34 @@ class _AllFavoritesScreenState extends State<AllFavoritesScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Mes favoris'),
-          bottom: TabBar(
-            tabs: [
-              for (final t in tabs)
-                Tab(icon: Icon(t.$2), text: '${t.$1} (${t.$3.length})'),
-            ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(124),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: SegmentedButton<FavoriteList?>(
+                    segments: const [
+                      ButtonSegment(value: null, icon: Icon(Icons.favorite), label: Text('Tout')),
+                      ButtonSegment(
+                        value: FavoriteList.family,
+                        icon: Icon(Icons.family_restroom),
+                        label: Text('En famille'),
+                      ),
+                      ButtonSegment(value: FavoriteList.solo, icon: Icon(Icons.person), label: Text('Seul')),
+                    ],
+                    selected: {_list},
+                    onSelectionChanged: (sel) => setState(() => _list = sel.first),
+                  ),
+                ),
+                TabBar(
+                  tabs: [
+                    for (final t in tabs)
+                      Tab(icon: Icon(t.$2), text: '${t.$1} (${t.$3.length})'),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         body: TabBarView(

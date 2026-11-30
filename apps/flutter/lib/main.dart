@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/favorite_lists.dart';
 import 'package:another_iptv_player/services/update_service.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
 import 'package:another_iptv_player/controllers/playlist_controller.dart';
@@ -16,6 +17,7 @@ import 'utils/mouse_navigation.dart';
 Future<void> main() async {
   await setupServiceLocator();
   await KidsMode.load();
+  await FavoriteLists.load();
   UpdateService.cleanupOldFiles();
   runApp(
     MultiProvider(

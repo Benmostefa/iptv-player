@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
 import 'package:another_iptv_player/l10n/localization_extension.dart';
@@ -23,6 +24,13 @@ class ContentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final card = _buildCard(context);
+    if (content.contentType == ContentType.liveStream) return card;
+    // ♥ au survol de la souris : Seul / En famille.
+    return HoverFavoriteOverlay(item: content, child: card);
+  }
+
+  Widget _buildCard(BuildContext context) {
     bool isRecent = false;
     String? releaseDateStr;
     DateTime? releaseDate;

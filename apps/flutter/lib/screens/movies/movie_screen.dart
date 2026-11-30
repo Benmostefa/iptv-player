@@ -1,3 +1,7 @@
+import 'package:another_iptv_player/services/discovery_service.dart';
+import 'package:another_iptv_player/services/omdb_service.dart';
+import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
+import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
 import 'dart:ui';
 
@@ -55,6 +59,7 @@ class _MovieScreenState extends State<MovieScreen> {
 
   // Infos TMDB (résumé FR, note, acteurs).
   TmdbDetails? _tmdb;
+  String? _imdbRating;
   bool _tmdbConfigured = true;
   bool _tmdbLanguageSet = false;
 
@@ -179,6 +184,8 @@ class _MovieScreenState extends State<MovieScreen> {
       _tmdbConfigured = true;
       _tmdb = details;
     });
+    final imdb = await OmdbService.instance.imdbRating(details?.imdbId);
+    if (mounted && imdb != null) setState(() => _imdbRating = imdb);
   }
 
   Future<void> _loadCategoryMovies() async {
@@ -490,27 +497,37 @@ class _MovieScreenState extends State<MovieScreen> {
             errorWidget: (_, __, ___) => Container(color: Colors.black),
           ),
         ),
-        // Blur if using poster or just to dim backdrop
-        BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: _backdropUrl != null ? 5 : 15,
-            sigmaY: _backdropUrl != null ? 5 : 15,
+        // Image nette si c'est une vraie image de film ; floutée si c'est
+        // seulement l'affiche agrandie.
+        if (_backdropUrl == null)
+          BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+            child: Container(color: Colors.black.withOpacity(0.5)),
           ),
-          child: Container(color: Colors.black.withOpacity(0.5)),
+        // Dégradé sur la gauche (là où est le texte), façon affiche de cinéma.
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Color(0xF0000000), Color(0xB3000000), Color(0x33000000)],
+              stops: [0.0, 0.5, 1.0],
+            ),
+          ),
         ),
-        // Gradient overlay
-        Container(
+        // Dégradé vers le bas pour fondre dans la page.
+        DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
+                Colors.black.withOpacity(0.25),
                 Colors.transparent,
-                Colors.black.withOpacity(0.2),
-                Theme.of(context).scaffoldBackgroundColor.withOpacity(0.8),
+                Theme.of(context).scaffoldBackgroundColor.withOpacity(0.85),
                 Theme.of(context).scaffoldBackgroundColor,
               ],
-              stops: const [0.0, 0.4, 0.8, 1.0],
+              stops: const [0.0, 0.25, 0.75, 1.0],
             ),
           ),
         ),
@@ -544,8 +561,16 @@ class _MovieScreenState extends State<MovieScreen> {
           _buildDescriptionSection(context)!,
           const SizedBox(height: 24),
         ],
+        if (_buildInfoPanel(context) != null) ...[
+          _buildInfoPanel(context)!,
+          const SizedBox(height: 24),
+        ],
         if (_buildCastSection(context) != null) ...[
           _buildCastSection(context)!,
+          const SizedBox(height: 24),
+        ],
+        if (_tmdb?.collectionId != null) ...[
+          _buildSagaSection(context),
           const SizedBox(height: 24),
         ],
         if (_buildExtraDetails(context) != null) ...[
@@ -590,8 +615,16 @@ class _MovieScreenState extends State<MovieScreen> {
                 _buildDescriptionSection(context)!,
                 const SizedBox(height: 24),
               ],
+              if (_buildInfoPanel(context) != null) ...[
+                _buildInfoPanel(context)!,
+                const SizedBox(height: 24),
+              ],
               if (_buildCastSection(context) != null) ...[
                 _buildCastSection(context)!,
+                const SizedBox(height: 24),
+              ],
+              if (_tmdb?.collectionId != null) ...[
+                _buildSagaSection(context),
                 const SizedBox(height: 24),
               ],
               if (_buildExtraDetails(context) != null) ...[
@@ -672,7 +705,7 @@ class _MovieScreenState extends State<MovieScreen> {
     final main = providerRating(widget.contentItem);
     final tmdb = _tmdb;
     final hasTmdb = tmdb != null && tmdb.voteCount > 0;
-    if (main == null && !hasTmdb) return null;
+    if (main == null && !hasTmdb && _imdbRating == null) return null;
 
     final children = <Widget>[];
     if (main != null) {
@@ -718,6 +751,20 @@ class _MovieScreenState extends State<MovieScreen> {
           ),
         ),
       );
+    }
+    if (_imdbRating != null) {
+      if (children.isNotEmpty) children.add(const SizedBox(width: 16));
+      children.add(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF5C518),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          'IMDb $_imdbRating',
+          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+        ),
+      ));
     }
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -897,6 +944,136 @@ class _MovieScreenState extends State<MovieScreen> {
     );
   }
 
+  /// Colonne d'infos façon "Joker" : sortie, réalisation, musique, studio.
+  Widget? _buildInfoPanel(BuildContext context) {
+    final t = _tmdb;
+    if (t == null) return null;
+    String? date;
+    final d = t.releaseDate;
+    if (d != null && d.length >= 10) {
+      date = '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}';
+    }
+    final entries = <(String, Widget)>[];
+    Widget value(String text) => Text(
+          text,
+          style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.3),
+        );
+    if (date != null) entries.add(('SORTIE', value(date)));
+    if (t.directors.isNotEmpty) {
+      entries.add((
+        'RÉALISATION',
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final name in t.directors)
+              InkWell(
+                onTap: () async {
+                  final p = await TmdbService.instance.findPerson(name);
+                  if (p == null || !context.mounted) return;
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => ActorFilmographyScreen(
+                      personId: p.id,
+                      name: p.name,
+                      photoUrl: p.photoUrl,
+                    ),
+                  ));
+                },
+                child: Text(
+                  name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    decoration: TextDecoration.underline,
+                    decorationColor: Colors.white54,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ));
+    }
+    if (t.composers.isNotEmpty) {
+      entries.add(('MUSIQUE', value(t.composers.take(2).join(', '))));
+    }
+    if (t.genres.isNotEmpty) entries.add(('GENRE', value(t.genres.join(', '))));
+    if (t.companies.isNotEmpty) {
+      entries.add(('STUDIO', value(t.companies.take(3).map((c) => c.name).join(', '))));
+    }
+    if (t.collectionName != null) entries.add(('SAGA', value(t.collectionName!)));
+    if (entries.isEmpty) return null;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: Wrap(
+        spacing: 32,
+        runSpacing: 16,
+        children: [
+          for (final e in entries)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 120, maxWidth: 260),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    e.$1,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  e.$2,
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<List<DiscoveryEntry>>? _sagaFuture;
+
+  /// "Dans la même saga" : les autres films de la collection.
+  Widget _buildSagaSection(BuildContext context) {
+    _sagaFuture ??= DiscoveryService.collection(_tmdb!.collectionId!);
+    return FutureBuilder<List<DiscoveryEntry>>(
+      future: _sagaFuture,
+      builder: (context, snap) {
+        final entries = snap.data ?? const <DiscoveryEntry>[];
+        if (entries.length < 2) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Dans la même saga · ${_tmdb!.collectionName ?? ''}',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white70,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 250,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) => InfoPosterTile(entry: entries[i], width: 130),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   /// Choix de la version : 4K, Full HD, HD, SD, langue...
   Widget? _buildVersionsSection(BuildContext context) {
     if (_versions.length < 2) return null;
@@ -1042,23 +1219,14 @@ class _MovieScreenState extends State<MovieScreen> {
       alignment: alignment,
       spacing: 12,
       runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        FilledButton.tonalIcon(
-          onPressed: _toggleFavorite,
-          icon: Icon(
-            _isFavorite ? Icons.favorite : Icons.favorite_border,
-            color: _isFavorite ? Colors.red : Colors.white,
-          ),
-          label: Text(_isFavorite ? 'Dans mes favoris' : 'Ajouter aux favoris'),
-          style: FilledButton.styleFrom(
-            backgroundColor: Colors.white.withOpacity(0.12),
-            foregroundColor: Colors.white,
-          ),
-        ),
+        FavoriteListButtons(item: widget.contentItem),
         if (trailer != null) trailer,
       ],
     );
   }
+
 
   Widget? _buildTrailerButton(BuildContext context) {
     final vod = widget.contentItem.vodStream;

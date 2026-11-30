@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/omdb_key_dialog.dart';
 import 'package:another_iptv_player/services/update_service.dart';
 import 'package:another_iptv_player/widgets/update_dialog.dart';
 import 'package:another_iptv_player/widgets/tmdb_key_dialog.dart';
@@ -153,6 +154,26 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
             subtitle: Text(UpdateService.currentLabel),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => checkForUpdates(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.star_half),
+            title: const Text('Note IMDb (OMDb)'),
+            subtitle: const Text('Afficher la note IMDb sur les fiches des films'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final ok = await showOmdbKeyDialog(context);
+              if (ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Clé OMDb enregistrée'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+            },
           ),
         ),
         const SizedBox(height: 10),

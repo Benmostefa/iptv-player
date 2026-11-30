@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/discovery/home_feed.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
 import 'package:another_iptv_player/database/database.dart';
 import 'package:another_iptv_player/models/category_view_model.dart';
@@ -39,23 +40,38 @@ class _Filter {
 }
 
 class _ContentBrowserState extends State<ContentBrowser> {
+  static const _home = '__home__';
   static const _all = '__all__';
   static const _new = '__new__';
+  static const _sagas = '__sagas__';
+  static const _studios = '__studios__';
+  static const _directors = '__directors__';
+  static const _awards = '__awards__';
+  static const _upcoming = '__upcoming__';
+  static const _specials = {_home, _sagas, _studios, _directors, _awards, _upcoming};
   static const _newCount = 300;
 
   final _chipScroll = ScrollController();
   final _gridScroll = ScrollController();
 
-  String _selected = _all;
+  String _selected = _home;
   bool _loading = true;
 
   /// Tous les éléments, du plus récent au plus ancien.
   List<ContentItem> _allItems = [];
   final Map<String, Future<List<ContentItem>>> _cache = {};
 
+  bool get _isTv => widget.contentType == ContentType.series;
+
   List<_Filter> get _filters => [
+        const _Filter(_home, 'Accueil', Icons.home),
         const _Filter(_all, 'Tous', Icons.apps),
         const _Filter(_new, 'Nouveautés', Icons.fiber_new),
+        const _Filter(_sagas, 'Sagas', Icons.collections_bookmark),
+        _Filter(_studios, _isTv ? 'Plateformes' : 'Studios', Icons.business),
+        _Filter(_directors, _isTv ? 'Créateurs' : 'Réalisateurs', Icons.videocam),
+        const _Filter(_awards, 'Récompenses', Icons.emoji_events),
+        _Filter(_upcoming, _isTv ? 'En cours' : 'Bientôt', Icons.upcoming),
         for (final c in widget.categories)
           _Filter(c.category.categoryId, c.category.categoryName),
       ];
@@ -177,7 +193,9 @@ class _ContentBrowserState extends State<ContentBrowser> {
         _buildFilterBar(context),
         const Divider(height: 1),
         Expanded(
-          child: _loading
+          child: _specials.contains(_selected)
+              ? _buildSpecial()
+              : _loading
               ? const Center(child: CircularProgressIndicator())
               : FutureBuilder<List<ContentItem>>(
                   key: ValueKey(_selected),
@@ -192,6 +210,29 @@ class _ContentBrowserState extends State<ContentBrowser> {
         ),
       ],
     );
+  }
+
+  Widget _buildSpecial() {
+    switch (_selected) {
+      case _home:
+        return HomeFeed(
+          key: ValueKey('home_${widget.contentType.name}_$_loading'),
+          isTv: _isTv,
+          providerNew: _loading ? Future.value(const <ContentItem>[]) : _itemsFor(_new),
+          onOpenFilter: _select,
+        );
+      case _sagas:
+        return SagasPage(isTv: _isTv);
+      case _studios:
+        return StudiosPage(isTv: _isTv);
+      case _directors:
+        return DirectorsPage(isTv: _isTv);
+      case _awards:
+        return AwardsPage(isTv: _isTv);
+      case _upcoming:
+        return UpcomingPage(isTv: _isTv);
+    }
+    return const SizedBox.shrink();
   }
 
   Widget _buildFilterBar(BuildContext context) {
