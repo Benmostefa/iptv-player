@@ -212,19 +212,14 @@ class IptvController extends ChangeNotifier {
       return false;
     }
 
-    success &= await loadLiveChannels();
-    if (!success) {
-      _setLoading(false);
-      return false;
-    }
-
-    success &= await loadMovies();
-    if (!success) {
-      _setLoading(false);
-      return false;
-    }
-
-    success &= await loadSeries();
+    // Chaînes, films et séries téléchargés en même temps (beaucoup plus
+    // rapide que l'un après l'autre).
+    final results = await Future.wait([
+      loadLiveChannels(),
+      loadMovies(),
+      loadSeries(),
+    ]);
+    success &= results.every((r) => r);
 
     _setLoading(false);
     return success;

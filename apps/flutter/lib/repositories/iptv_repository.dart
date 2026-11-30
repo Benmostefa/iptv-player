@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:convert';
 import 'package:drift/drift.dart' as drift;
 import 'package:http/http.dart' as http;
@@ -96,7 +97,7 @@ class IptvRepository {
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> jsonData = json.decode(response.body);
+        final List<dynamic> jsonData = await _decodeList(response.body);
         var liveStreams = jsonData
             .map((json) => LiveStream.fromJson(json, _playlistId))
             .toList();
@@ -184,7 +185,7 @@ class IptvRepository {
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> jsonData = json.decode(response.body);
+        final List<dynamic> jsonData = await _decodeList(response.body);
         var vodStreams = jsonData
             .map((json) => VodStream.fromJson(json, _playlistId))
             .toList();
@@ -252,7 +253,7 @@ class IptvRepository {
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> jsonData = json.decode(response.body);
+        final List<dynamic> jsonData = await _decodeList(response.body);
         var series = jsonData
             .map((json) => SeriesStream.fromJson(json, _playlistId))
             .toList();
@@ -376,7 +377,7 @@ class IptvRepository {
       );
 
       if (response.statusCode == 200) {
-        final List<dynamic> jsonData = json.decode(response.body);
+        final List<dynamic> jsonData = await _decodeList(response.body);
         final categories = jsonData
             .map((json) => Category.fromJson(json, _playlistId, type))
             .toList();
@@ -748,5 +749,11 @@ class IptvRepository {
       print('Save series data to database error: $e');
       rethrow;
     }
+  }
+
+  /// Décodage JSON des grosses listes en arrière-plan (l'interface ne gèle pas).
+  static Future<List<dynamic>> _decodeList(String body) async {
+    if (body.length < 200000) return json.decode(body) as List<dynamic>;
+    return Isolate.run(() => json.decode(body) as List<dynamic>);
   }
 }

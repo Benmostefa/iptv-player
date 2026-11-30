@@ -423,11 +423,15 @@ class DiscoveryGrid extends StatelessWidget {
   final Future<List<DiscoveryEntry>> future;
   final bool showMissing;
   final DiscoverySort sort;
+
+  /// Éléments affichés au-dessus de la grille, qui défilent avec elle.
+  final List<Widget> headerSlivers;
   const DiscoveryGrid({
     super.key,
     required this.future,
     this.showMissing = true,
     this.sort = DiscoverySort.original,
+    this.headerSlivers = const [],
   });
 
   List<DiscoveryEntry> _sorted(List<DiscoveryEntry> list) {
@@ -451,13 +455,21 @@ class DiscoveryGrid extends StatelessWidget {
     return FutureBuilder<List<DiscoveryEntry>>(
       future: future,
       builder: (context, snap) {
+        Widget withHeader(Widget body) => headerSlivers.isEmpty
+            ? body
+            : CustomScrollView(slivers: [
+                ...headerSlivers,
+                SliverFillRemaining(hasScrollBody: false, child: body),
+              ]);
         if (snap.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
+          return withHeader(const Center(
+            child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()),
+          ));
         }
         final all = _sorted(snap.data ?? []);
         final entries = showMissing ? all : all.where((e) => e.available).toList();
         if (entries.isEmpty) {
-          return const Center(
+          return withHeader(const Center(
             child: Padding(
               padding: EdgeInsets.all(24),
               child: Text(
@@ -466,13 +478,14 @@ class DiscoveryGrid extends StatelessWidget {
                 style: TextStyle(color: Colors.grey),
               ),
             ),
-          );
+          ));
         }
         final availableCount = entries.where((e) => e.available).length;
         final width = MediaQuery.of(context).size.width;
         final cross = (width / 200).floor().clamp(2, 14);
         return CustomScrollView(
           slivers: [
+            ...headerSlivers,
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),

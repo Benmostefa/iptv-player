@@ -1,5 +1,7 @@
 import 'package:another_iptv_player/repositories/user_preferences.dart';
 import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/catalog_index.dart';
+import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:flutter/material.dart';
 import 'package:another_iptv_player/controllers/iptv_controller.dart';
 import 'package:another_iptv_player/models/api_configuration_model.dart';
@@ -112,10 +114,14 @@ class XtreamCodeDataLoaderScreenState extends State<XtreamCodeDataLoaderScreen>
     final success = await _controller.loadAllData();
 
     if (success) {
+      if (widget.refreshAll) {
+        CatalogIndex.invalidate();
+        await DiscoveryService.clearAll();
+      }
       _animationController.animateTo(1.0);
       _pulseAnimationController.stop();
       _waveAnimationController.stop();
-      await Future.delayed(Duration(milliseconds: 800));
+      await Future.delayed(Duration(milliseconds: 250));
 
       AppState.currentPlaylist = widget.playlist;
       await UserPreferences.setLastPlaylist(widget.playlist.id);

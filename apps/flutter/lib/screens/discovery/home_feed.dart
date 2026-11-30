@@ -13,6 +13,10 @@ import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/widgets/tmdb_key_dialog.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:another_iptv_player/data/saga_lore.dart';
+import 'package:another_iptv_player/screens/discovery/saga_universe_screen.dart';
+import 'package:another_iptv_player/services/saga_theme_player.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 /// Page d'accueil Films ou Séries : grande bannière, Top 10, tendances,
@@ -473,11 +477,48 @@ class _SagaScreenState extends State<SagaScreen> {
   bool _chrono = false;
   late Future<List<DiscoveryEntry>> _release;
   Future<List<DiscoveryEntry>>? _chronoFuture;
+  late final Future<List<SagaActor>> _cast;
+  late final SagaLore? _lore = SagaLore.of(widget.saga.name, widget.saga.isTv);
+  bool _muted = false;
+  bool _inUniverse = false;
+  bool _paused = false;
+  Timer? _watch;
 
   @override
   void initState() {
     super.initState();
     _release = DiscoveryService.saga(widget.saga);
+    _cast = _release.then(DiscoveryService.sagaCast);
+    SagaThemePlayer.isMuted().then((m) {
+      if (mounted) setState(() => _muted = m);
+    });
+    SagaThemePlayer.play(widget.saga.name, widget.saga.isTv);
+    // La musique se met en pause quand on ouvre un film, et reprend au retour.
+    _watch = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      if (!mounted) return;
+      final current = ModalRoute.of(context)?.isCurrent ?? true;
+      final shouldPause = !current && !_inUniverse;
+      if (shouldPause != _paused) {
+        _paused = shouldPause;
+        shouldPause ? SagaThemePlayer.pause() : SagaThemePlayer.resume();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _watch?.cancel();
+    SagaThemePlayer.stop(widget.saga.name, widget.saga.isTv);
+    super.dispose();
+  }
+
+  Future<void> _openUniverse() async {
+    _inUniverse = true;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => SagaUniverseScreen(saga: widget.saga, lore: _lore!)),
+    );
+    _inUniverse = false;
   }
 
   @override
@@ -486,51 +527,139 @@ class _SagaScreenState extends State<SagaScreen> {
     final future = _chrono
         ? (_chronoFuture ??= DiscoveryService.saga(widget.saga, chronological: true))
         : _release;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.saga.name),
-        bottom: hasChrono
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(56),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(
-                        value: false,
-                        icon: Icon(Icons.calendar_month),
-                        label: Text('Ordre de sortie'),
-                      ),
-                      ButtonSegment(
-                        value: true,
-                        icon: Icon(Icons.timeline),
-                        label: Text("Ordre chronologique de l'histoire"),
-                      ),
+    final base = Theme.of(context);
+    return Theme(
+      data: ThemeData(
+        brightness: Brightness.dark,
+        useMaterial3: true,
+        colorSchemeSeed: base.colorScheme.primary,
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          title: Text(widget.saga.name),
+          actions: [
+            IconButton(
+              tooltip: _muted ? 'Remettre la musique' : 'Couper la musique',
+              icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
+              onPressed: () {
+                setState(() => _muted = !_muted);
+                SagaThemePlayer.setMuted(_muted);
+              },
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _SagaBackground(saga: widget.saga),
+            DiscoveryGrid(
+              key: ValueKey(_chrono),
+              future: future,
+              headerSlivers: [
+                SliverToBoxAdapter(
+                  child: SagaHeader(
+                    saga: widget.saga,
+                    entries: future,
+                    actions: [
+                      if (_lore != null)
+                        FilledButton.icon(
+                          onPressed: _openUniverse,
+                          icon: const Icon(Icons.auto_awesome),
+                          label: const Text("Explorer l'univers"),
+                        ),
+                      if (hasChrono)
+                        SegmentedButton<bool>(
+                          segments: const [
+                            ButtonSegment(
+                              value: false,
+                              icon: Icon(Icons.calendar_month),
+                              label: Text('Ordre de sortie'),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              icon: Icon(Icons.timeline),
+                              label: Text("Ordre de l'histoire"),
+                            ),
+                          ],
+                          selected: {_chrono},
+                          onSelectionChanged: (v) => setState(() => _chrono = v.first),
+                        ),
                     ],
-                    selected: {_chrono},
-                    onSelectionChanged: (v) => setState(() => _chrono = v.first),
                   ),
                 ),
-              )
-            : null,
+                SliverToBoxAdapter(child: SagaCastRow(cast: _cast, isTv: widget.saga.isTv)),
+              ],
+            ),
+          ],
+        ),
       ),
-      body: Column(
+    );
+  }
+}
+
+/// Grande photo de la saga en fond de toute la page.
+class _SagaBackground extends StatelessWidget {
+  final SagaDef saga;
+  const _SagaBackground({required this.saga});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<({String? backdrop, String? logo})>(
+      future: DiscoveryService.sagaArt(saga),
+      builder: (context, art) => Stack(
+        fit: StackFit.expand,
         children: [
-          SagaHeader(saga: widget.saga, entries: future),
-          Expanded(child: DiscoveryGrid(key: ValueKey(_chrono), future: future)),
+          if (art.data?.backdrop != null)
+            AdaptiveBackdrop(url: art.data!.backdrop!, verticalAlign: -0.3)
+          else
+            ColoredBox(color: saga.color),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x44000000), Color(0xAA000000), Color(0xEE000000)],
+                stops: [0.0, 0.45, 0.8],
+              ),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xCC000000), Color(0x00000000)],
+                stops: [0.0, 0.65],
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// En-tête d'une saga : image, logo, présentation et nombre de films.
-class SagaHeader extends StatelessWidget {
+/// En-tête d'une saga : logo, nombre de films, histoire (dépliable) et boutons.
+class SagaHeader extends StatefulWidget {
   final SagaDef saga;
   final Future<List<DiscoveryEntry>> entries;
-  const SagaHeader({super.key, required this.saga, required this.entries});
+  final List<Widget> actions;
+  const SagaHeader({super.key, required this.saga, required this.entries, this.actions = const []});
 
-  Future<String?> _overview() async {
+  @override
+  State<SagaHeader> createState() => _SagaHeaderState();
+}
+
+class _SagaHeaderState extends State<SagaHeader> {
+  late final Future<String?> _overview = _load();
+  bool _expanded = false;
+
+  Future<String?> _load() async {
+    final saga = widget.saga;
     if (saga.description != null) return saga.description;
     if (saga.collectionQuery != null) {
       return TmdbService.instance.collectionOverview(saga.collectionQuery!);
@@ -540,81 +669,262 @@ class SagaHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final height = (MediaQuery.of(context).size.height * 0.28).clamp(180.0, 300.0);
-    return SizedBox(
-      height: height,
-      child: FutureBuilder<({String? backdrop, String? logo})>(
-        future: DiscoveryService.sagaArt(saga),
-        builder: (context, art) => Stack(
-          fit: StackFit.expand,
-          children: [
-            if (art.data?.backdrop != null)
-              AdaptiveBackdrop(url: art.data!.backdrop!, verticalAlign: -0.3)
-            else
-              ColoredBox(color: saga.color),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [Color(0xF0000000), Color(0x99000000), Color(0x22000000)],
-                  stops: [0.0, 0.55, 1.0],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 20, 28, 20),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (art.data?.logo != null)
-                        SizedBox(
-                          height: height * 0.32,
-                          child: CachedNetworkImage(imageUrl: art.data!.logo!, fit: BoxFit.contain, alignment: Alignment.centerLeft),
-                        )
-                      else
-                        Text(
-                          saga.name,
-                          style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w900),
+    final saga = widget.saga;
+    final size = MediaQuery.of(context).size;
+    final top = MediaQuery.of(context).padding.top + kToolbarHeight;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(32, top + size.height * 0.12, 32, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FutureBuilder<({String? backdrop, String? logo})>(
+                future: DiscoveryService.sagaArt(saga),
+                builder: (context, art) => art.data?.logo != null
+                    ? SizedBox(
+                        height: (size.height * 0.13).clamp(70.0, 130.0),
+                        child: CachedNetworkImage(
+                          imageUrl: art.data!.logo!,
+                          fit: BoxFit.contain,
+                          alignment: Alignment.centerLeft,
                         ),
-                      const SizedBox(height: 10),
-                      FutureBuilder<List<DiscoveryEntry>>(
-                        future: entries,
-                        builder: (context, snap) {
-                          final all = snap.data;
-                          if (all == null) return const SizedBox.shrink();
-                          final ok = all.where((e) => e.available).length;
-                          return Text(
-                            '${all.length} ${saga.isTv ? 'séries' : 'films'} · $ok dans ton abonnement',
-                            style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
-                          );
-                        },
+                      )
+                    : Text(
+                        saga.name,
+                        style: const TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.w900),
                       ),
-                      const SizedBox(height: 8),
-                      FutureBuilder<String?>(
-                        future: _overview(),
-                        builder: (context, snap) => snap.data == null
-                            ? const SizedBox.shrink()
-                            : Text(
-                                snap.data!,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              FutureBuilder<List<DiscoveryEntry>>(
+                future: widget.entries,
+                builder: (context, snap) {
+                  final all = snap.data;
+                  if (all == null) return const SizedBox.shrink();
+                  final ok = all.where((e) => e.available).length;
+                  return Text(
+                    '${all.length} ${saga.isTv ? 'séries' : 'films'} · $ok dans ton abonnement',
+                    style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w700),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              FutureBuilder<String?>(
+                future: _overview,
+                builder: (context, snap) => snap.data == null
+                    ? const SizedBox.shrink()
+                    : Text(
+                        snap.data!,
+                        maxLines: _expanded ? null : 3,
+                        overflow: _expanded ? null : TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, height: 1.5, fontSize: 15.5),
+                      ),
+              ),
+              if (_expanded) _StoryTimeline(entries: widget.entries),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: Colors.white, padding: EdgeInsets.zero),
+                onPressed: () => setState(() => _expanded = !_expanded),
+                icon: Icon(_expanded ? Icons.expand_less : Icons.menu_book),
+                label: Text(_expanded ? 'Réduire' : "Lire toute l'histoire"),
+              ),
+              if (widget.actions.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 12, runSpacing: 10, children: widget.actions),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// L'histoire film par film (résumés TMDB), dans l'ordre affiché.
+class _StoryTimeline extends StatelessWidget {
+  final Future<List<DiscoveryEntry>> entries;
+  const _StoryTimeline({required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<DiscoveryEntry>>(
+      future: entries,
+      builder: (context, snap) {
+        final list = (snap.data ?? const <DiscoveryEntry>[])
+            .where((e) => (e.tmdb.overview ?? '').trim().isNotEmpty)
+            .toList();
+        if (list.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final e in list)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        child: Column(
+                          children: [
+                            Container(
+                              margin: const EdgeInsets.only(top: 5),
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: e.available ? Colors.greenAccent : Colors.white38,
                               ),
+                            ),
+                            Expanded(child: Container(width: 2, color: Colors.white24)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${e.tmdb.year ?? ''}  ·  ${e.tmdb.title}',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 15),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                e.tmdb.overview!.trim(),
+                                style: const TextStyle(color: Colors.white70, height: 1.45),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Acteurs présents dans plusieurs films de la saga.
+class SagaCastRow extends StatefulWidget {
+  final Future<List<SagaActor>> cast;
+  final bool isTv;
+  const SagaCastRow({super.key, required this.cast, required this.isTv});
+
+  @override
+  State<SagaCastRow> createState() => _SagaCastRowState();
+}
+
+class _SagaCastRowState extends State<SagaCastRow> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<SagaActor>>(
+      future: widget.cast,
+      builder: (context, snap) {
+        final list = snap.data ?? const <SagaActor>[];
+        if (list.isEmpty) return const SizedBox(height: 12);
+        return Padding(
+          padding: const EdgeInsets.only(top: 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 32),
+                child: Text(
+                  'Présents tout au long de la saga',
+                  style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 210,
+                child: Listener(
+                  onPointerSignal: (event) {
+                    if (event is PointerScrollEvent && _scroll.hasClients) {
+                      final target = (_scroll.offset + event.scrollDelta.dy + event.scrollDelta.dx)
+                          .clamp(0.0, _scroll.position.maxScrollExtent);
+                      _scroll.jumpTo(target);
+                    }
+                  },
+                  child: ListView.separated(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 18),
+                    itemBuilder: (context, i) {
+                      final a = list[i];
+                      return SizedBox(
+                        width: 128,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ActorFilmographyScreen(
+                                personId: a.id,
+                                name: a.name,
+                                photoUrl: a.photo,
+                              ),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              CircleAvatar(
+                                radius: 54,
+                                backgroundColor: Colors.white12,
+                                backgroundImage: a.photo != null ? CachedNetworkImageProvider(a.photo!) : null,
+                                child: a.photo == null ? const Icon(Icons.person, size: 40) : null,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                a.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                              ),
+                              if (a.role != null)
+                                Text(
+                                  a.role!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                                ),
+                              Text(
+                                '${a.count} ${widget.isTv ? 'séries' : 'films'}',
+                                style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

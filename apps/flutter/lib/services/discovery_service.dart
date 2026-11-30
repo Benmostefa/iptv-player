@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/app_state.dart';
@@ -6,6 +8,7 @@ import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
 import 'package:another_iptv_player/utils/rating_utils.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Un film / une série TMDB, avec sa version dans l'abonnement si elle existe.
 class DiscoveryEntry {
@@ -97,8 +100,8 @@ class DiscoveryService {
     List<TmdbItem> list, {
     bool keepMissing = false,
   }) async {
-    await CatalogIndex.ensureLoaded();
-    final items = await pool(list, 8, _matchOne);
+    await Future.wait([CatalogIndex.ensureLoaded(), _loadVerified()]);
+    final items = await pool(list, 12, _matchOne);
     final out = <DiscoveryEntry>[];
     final seen = <String>{};
     for (var i = 0; i < list.length; i++) {
@@ -114,6 +117,47 @@ class DiscoveryService {
   }
 
   static final Map<String, bool> _verified = {};
+  static bool _verifiedLoaded = false;
+  static Timer? _saveTimer;
+  static const _verifiedPref = 'discovery_verified_v1';
+
+  /// Les vérifications auprès du fournisseur sont gardées entre deux
+  /// lancements : la 2e ouverture d'une saga est quasi instantanée.
+  static Future<void> _loadVerified() async {
+    if (_verifiedLoaded) return;
+    _verifiedLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final e in prefs.getStringList(_verifiedPref) ?? const <String>[]) {
+        final i = e.lastIndexOf('=');
+        if (i > 0) _verified[e.substring(0, i)] = e.substring(i + 1) == '1';
+      }
+    } catch (_) {}
+  }
+
+  static void _saveVerifiedSoon() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 3), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final list = [for (final e in _verified.entries) '${e.key}=${e.value ? 1 : 0}'];
+        await prefs.setStringList(
+          _verifiedPref,
+          list.length > 4000 ? list.sublist(list.length - 4000) : list,
+        );
+      } catch (_) {}
+    });
+  }
+
+  /// Bouton "Actualiser" : on oublie tout (nouveau catalogue).
+  static Future<void> clearAll() async {
+    _matchCache.clear();
+    _verified.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_verifiedPref);
+    } catch (_) {}
+  }
 
   /// Le film de l'abonnement (nom sans année) est-il bien ce film TMDB ?
   static Future<bool> _sameMovie(ContentItem item, TmdbItem t, double score) async {
@@ -153,8 +197,11 @@ class DiscoveryService {
       } else if (tmdbId != null && tmdbId > 0) {
         result = false;
       }
+      _verified[key] = result;
+      if (info != null) _saveVerifiedSoon();
+      return result;
     } catch (_) {
-      // Serveur lent : on garde la règle "film pas récent".
+      // Serveur lent : on garde la règle "film pas récent" (sans l'enregistrer).
     }
     return _verified[key] = result;
   }
@@ -165,7 +212,7 @@ class DiscoveryService {
   // ---- Accueil -------------------------------------------------------
 
   static Future<List<DiscoveryEntry>> trendingWeek(bool isTv) => _available(
-        _tmdb.fetchList('/trending/${isTv ? 'tv' : 'movie'}/week', pages: 5, isTv: isTv),
+        _tmdb.fetchList('/trending/${isTv ? 'tv' : 'movie'}/week', pages: 3, isTv: isTv),
       );
 
   static Future<List<DiscoveryEntry>> trendingDay(bool isTv) => _available(
@@ -173,7 +220,7 @@ class DiscoveryService {
       );
 
   static Future<List<DiscoveryEntry>> topRated(bool isTv) => _available(
-        _tmdb.fetchList('/${isTv ? 'tv' : 'movie'}/top_rated', pages: 10, isTv: isTv),
+        _tmdb.fetchList('/${isTv ? 'tv' : 'movie'}/top_rated', pages: 5, isTv: isTv),
       );
 
   static Future<List<DiscoveryEntry>> popular(bool isTv) => _available(
@@ -235,11 +282,18 @@ class DiscoveryService {
       return match(list, keepMissing: true);
     }
     if (saga.collectionQuery != null) {
-      list.addAll(await _tmdb.collectionByName(saga.collectionQuery!));
-      for (final extra in saga.extraCollections) {
-        list.addAll(await _tmdb.collectionByName(extra));
+      // Collections et titres en parallèle.
+      final results = await Future.wait([
+        _tmdb.collectionByName(saga.collectionQuery!),
+        for (final extra in saga.extraCollections) _tmdb.collectionByName(extra),
+      ]);
+      final extraTitles = pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
+      for (final r in results) {
+        for (final t in r) {
+          if (!list.any((x) => x.id == t.id)) list.add(t);
+        }
       }
-      final extra = await pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
+      final extra = await extraTitles;
       for (final t in extra.whereType<TmdbItem>()) {
         if (!list.any((x) => x.id == t.id)) list.add(t);
       }
@@ -349,6 +403,33 @@ class DiscoveryService {
 
 
   /// Image + logo pour la tuile d'une saga.
+  /// Acteurs présents dans plusieurs films / séries de la saga.
+  static Future<List<SagaActor>> sagaCast(List<DiscoveryEntry> entries) async {
+    final works = entries.map((e) => e.tmdb).take(40).toList();
+    if (works.length < 2) return const [];
+    final casts = await pool(works, 8, (TmdbItem t) => _tmdb.castOf(t.id, isTv: t.isTv));
+    final byId = <int, SagaActor>{};
+    for (var i = 0; i < works.length; i++) {
+      final seenHere = <int>{};
+      for (final c in casts[i]) {
+        if (!seenHere.add(c.$1)) continue;
+        final a = byId.putIfAbsent(c.$1, () => SagaActor(c.$1, c.$2, c.$3));
+        a.count++;
+        a.photo ??= c.$3;
+        a.orderSum += c.$5;
+        if (c.$4 != null && c.$4!.trim().isNotEmpty) {
+          a.roles[c.$4!.trim()] = (a.roles[c.$4!.trim()] ?? 0) + 1;
+        }
+      }
+    }
+    final list = byId.values.where((a) => a.count >= 2).toList()
+      ..sort((a, b) {
+        final c = b.count.compareTo(a.count);
+        return c != 0 ? c : (a.orderSum / a.count).compareTo(b.orderSum / b.count);
+      });
+    return list.take(30).toList();
+  }
+
   static final Map<String, Future<({String? backdrop, String? logo})>> _sagaArt = {};
 
   static Future<({String? backdrop, String? logo})> sagaArt(SagaDef saga) =>
@@ -402,5 +483,22 @@ extension _FirstOrNull<T> on Iterable<T> {
   T? get firstOrNullSafe {
     final it = iterator;
     return it.moveNext() ? it.current : null;
+  }
+}
+
+/// Acteur récurrent d'une saga.
+class SagaActor {
+  final int id;
+  final String name;
+  String? photo;
+  int count = 0;
+  int orderSum = 0;
+  final Map<String, int> roles = {};
+  SagaActor(this.id, this.name, this.photo);
+
+  /// Rôle le plus fréquent (ex. "Harry Potter").
+  String? get role {
+    if (roles.isEmpty) return null;
+    return (roles.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
   }
 }

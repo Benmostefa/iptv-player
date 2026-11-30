@@ -153,6 +153,33 @@ class DiscoveryCatalog {
     ]),
     SagaDef('Harry Potter', collectionQuery: 'Harry Potter Collection', color: Color(0xFF4A3B1F)),
     SagaDef(
+      'X-Men',
+      collectionQuery: 'X-Men Collection',
+      extraCollections: ['The Wolverine Collection', 'Deadpool Collection'],
+      titles: ['The New Mutants'],
+      color: Color(0xFF0D2A6B),
+      description: "Nés avec un gène qui leur donne des pouvoirs, les mutants sont craints et rejetés par "
+          "les humains. Le professeur Charles Xavier rêve d'une coexistence pacifique et forme les X-Men ; "
+          "son ami devenu ennemi, Magnéto, pense que les mutants doivent dominer. Entre les deux, "
+          "Wolverine cherche à retrouver son passé.",
+      chronology: [
+        ('X-Men: First Class', 2011),
+        ('X-Men: Days of Future Past', 2014),
+        ('X-Men Origins: Wolverine', 2009),
+        ('X-Men: Apocalypse', 2016),
+        ('Dark Phoenix', 2019),
+        ('The New Mutants', 2020),
+        ('X-Men', 2000),
+        ('X2', 2003),
+        ('X-Men: The Last Stand', 2006),
+        ('The Wolverine', 2013),
+        ('Deadpool', 2016),
+        ('Deadpool 2', 2018),
+        ('Logan', 2017),
+        ('Deadpool & Wolverine', 2024),
+      ],
+    ),
+    SagaDef(
       'La Terre du Milieu',
       collectionQuery: 'The Lord of the Rings Collection',
       extraCollections: ['The Hobbit Collection'],

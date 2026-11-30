@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Acteur / membre de l'équipe d'un film.
@@ -191,6 +193,55 @@ class TmdbService {
     return res != null;
   }
 
+  // ---- Cache disque des réponses TMDB ---------------------------------
+  // Les listes (tendances, sagas, studios...) sont gardées sur le disque :
+  // à la prochaine ouverture elles s'affichent tout de suite.
+
+  Directory? _cacheDir;
+  final Map<String, (int, Map<String, dynamic>)> _memCache = {};
+
+  Future<Directory?> _dir() async {
+    if (_cacheDir != null) return _cacheDir;
+    try {
+      final base = await getApplicationSupportDirectory();
+      final d = Directory('${base.path}${Platform.pathSeparator}tmdb_cache');
+      if (!await d.exists()) await d.create(recursive: true);
+      return _cacheDir = d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _hash(String s) {
+    // FNV-1a 64 bits : nom de fichier court et stable.
+    var h = 0xcbf29ce484222325;
+    for (final c in s.codeUnits) {
+      h ^= c;
+      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return h.toUnsigned(64).toRadixString(16);
+  }
+
+  /// Durée de validité selon le type de données.
+  static Duration _ttl(String path) {
+    if (path.startsWith('/trending') ||
+        path.startsWith('/discover') ||
+        path.contains('popular') ||
+        path.contains('top_rated') ||
+        path.contains('upcoming') ||
+        path.contains('on_the_air')) {
+      return const Duration(hours: 12);
+    }
+    if (path.startsWith('/search') || path.startsWith('/collection') ||
+        path.startsWith('/company') || path.startsWith('/network') ||
+        path.contains('/images') || path.contains('external_ids') ||
+        path.contains('credits')) {
+      return const Duration(days: 30);
+    }
+    if (path.startsWith('/configuration')) return Duration.zero;
+    return const Duration(days: 7); // fiches détaillées
+  }
+
   Future<Map<String, dynamic>?> _get(
     String path,
     Map<String, String> params, {
@@ -198,6 +249,36 @@ class TmdbService {
   }) async {
     final key = overrideKey ?? await getApiKey();
     if (key == null || key.isEmpty) return null;
+
+    final ttl = _ttl(path);
+    final sortedParams = (params.entries.toList()..sort((a, b) => a.key.compareTo(b.key)))
+        .map((e) => '${e.key}=${e.value}')
+        .join('&');
+    final cacheKey = '$path?$sortedParams';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    File? file;
+
+    if (ttl > Duration.zero && overrideKey == null) {
+      final mem = _memCache[cacheKey];
+      if (mem != null && now - mem.$1 < ttl.inMilliseconds) return mem.$2;
+      final dir = await _dir();
+      if (dir != null) {
+        file = File('${dir.path}${Platform.pathSeparator}${_hash(cacheKey)}.json');
+        try {
+          if (await file.exists()) {
+            final stored = json.decode(await file.readAsString());
+            if (stored is Map && stored['k'] == cacheKey && stored['d'] is Map<String, dynamic>) {
+              final t = stored['t'] as int? ?? 0;
+              final data = stored['d'] as Map<String, dynamic>;
+              if (now - t < ttl.inMilliseconds) {
+                _memCache[cacheKey] = (t, data);
+                return data;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
 
     // Clé v3 (32 caractères) en paramètre, jeton v4 (long) en en-tête.
     final isBearer = key.length > 40;
@@ -216,8 +297,24 @@ class TmdbService {
       ).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return null;
       final data = json.decode(utf8.decode(res.bodyBytes));
-      return data is Map<String, dynamic> ? data : null;
+      if (data is! Map<String, dynamic>) return null;
+      if (file != null) {
+        _memCache[cacheKey] = (now, data);
+        try {
+          await file.writeAsString(json.encode({'k': cacheKey, 't': now, 'd': data}));
+        } catch (_) {}
+      }
+      return data;
     } catch (_) {
+      // Hors ligne : on reprend l'ancienne version si elle existe.
+      try {
+        if (file != null && await file.exists()) {
+          final stored = json.decode(await file.readAsString());
+          if (stored is Map && stored['d'] is Map<String, dynamic>) {
+            return stored['d'] as Map<String, dynamic>;
+          }
+        }
+      } catch (_) {}
       return null;
     }
   }
@@ -513,20 +610,30 @@ class TmdbService {
     if (!await isConfigured) return [];
     final out = <TmdbItem>[];
     final seen = <String>{};
-    for (var page = 1; page <= pages; page++) {
-      final data = await _get(path, {
-        'language': language,
-        ...params,
-        'page': '$page',
-      });
+    Future<Map<String, dynamic>?> pageData(int page) => _get(path, {
+          'language': language,
+          ...params,
+          'page': '$page',
+        });
+    void add(Map<String, dynamic>? data) {
       final results = data?['results'] ?? data?['parts'];
-      if (results is! List) break;
+      if (results is! List) return;
       for (final r in results) {
         final item = _itemFromJson(r, isTv: isTv);
         if (item != null && seen.add('${item.isTv}${item.id}')) out.add(item);
       }
-      final total = data?['total_pages'];
-      if (total is int && page >= total) break;
+    }
+
+    // Page 1 d'abord (pour connaître le total), puis le reste en parallèle.
+    final first = await pageData(1);
+    add(first);
+    final total = first?['total_pages'];
+    final last = total is int ? (total < pages ? total : pages) : pages;
+    if (first != null && last > 1) {
+      final rest = await Future.wait([for (var p = 2; p <= last; p++) pageData(p)]);
+      for (final d in rest) {
+        add(d);
+      }
     }
     _listCache[key] = (DateTime.now(), out);
     return out;
@@ -573,7 +680,36 @@ class TmdbService {
     final id = (results.first as Map)['id'];
     if (id is! int) return null;
     if (!_collectionOverview.containsKey(id)) await collectionParts(id);
-    return _collectionOverview[id];
+    final ov = _collectionOverview[id];
+    if (ov != null) return ov;
+    // Pas de résumé en français : on prend celui en anglais.
+    final en = await _get('/collection/$id', {'language': 'en-US'});
+    final o = en?['overview'];
+    return (o is String && o.trim().isNotEmpty) ? o.trim() : null;
+  }
+
+  /// Distribution d'un film (ou distribution cumulée d'une série).
+  /// Renvoie (id, nom, photo, rôle, ordre d'apparition au générique).
+  Future<List<(int, String, String?, String?, int)>> castOf(int id, {required bool isTv}) async {
+    final data = isTv
+        ? await _get('/tv/$id/aggregate_credits', {'language': language})
+        : await _get('/movie/$id/credits', {'language': language});
+    final cast = data?['cast'];
+    if (cast is! List) return const [];
+    final out = <(int, String, String?, String?, int)>[];
+    for (final c in cast.take(isTv ? 25 : 18)) {
+      if (c is! Map) continue;
+      final pid = c['id'];
+      final name = c['name'];
+      if (pid is! int || name is! String) continue;
+      String? role = c['character'] as String?;
+      final roles = c['roles'];
+      if (role == null && roles is List && roles.isNotEmpty && roles.first is Map) {
+        role = (roles.first as Map)['character'] as String?;
+      }
+      out.add((pid, name, _image(c['profile_path'], 'w185'), role, (c['order'] as int?) ?? 99));
+    }
+    return out;
   }
 
   Future<List<TmdbItem>> collectionParts(int collectionId) async {
