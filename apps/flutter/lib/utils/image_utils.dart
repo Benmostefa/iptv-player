@@ -5,11 +5,8 @@ import 'package:flutter/material.dart';
 /// (image "original" sur les grands écrans / écrans larges).
 String adaptImageUrl(String url, double screenWidth) {
   if (!url.contains('image.tmdb.org/t/p/')) return url;
-  final size = screenWidth > 1920
-      ? 'original'
-      : screenWidth > 1000
-          ? 'w1280'
-          : 'w780';
+  // 'original' pèse souvent 3 à 10 Mo : trop lent. w1280 suffit sous le dégradé.
+  final size = screenWidth > 1000 ? 'w1280' : 'w780';
   return url.replaceFirst(RegExp(r'/t/p/(w\d+|original)/'), '/t/p/$size/');
 }
 

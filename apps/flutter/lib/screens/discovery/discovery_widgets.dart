@@ -216,7 +216,7 @@ class InfoPosterTile extends StatelessWidget {
                     if (entry.tmdb.posterUrl != null)
                       Opacity(
                         opacity: available ? 1 : 0.55,
-                        child: CachedNetworkImage(imageUrl: entry.tmdb.posterUrl!, fit: BoxFit.cover),
+                        child: CachedNetworkImage(imageUrl: entry.tmdb.posterUrl!, fit: BoxFit.cover, memCacheWidth: 400),
                       )
                     else
                       Container(
@@ -556,7 +556,11 @@ class ArtTile extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (backdropUrl != null)
-                CachedNetworkImage(imageUrl: backdropUrl!, fit: BoxFit.cover)
+                CachedNetworkImage(
+                  imageUrl: backdropUrl!.replaceFirst('/w1280/', '/w780/'),
+                  fit: BoxFit.cover,
+                  memCacheWidth: 800,
+                )
               else
                 DecoratedBox(
                   decoration: BoxDecoration(

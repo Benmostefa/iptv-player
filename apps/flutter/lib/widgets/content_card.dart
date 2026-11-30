@@ -76,6 +76,10 @@ class ContentCard extends StatelessWidget {
                         ? CachedNetworkImage(
                       imageUrl: content.imagePath,
                       fit: _getFitForContentType(),
+                      // Décodée à la taille de la carte (pas en pleine
+                      // résolution) : affichage bien plus rapide.
+                      memCacheWidth: 400,
+                      fadeInDuration: const Duration(milliseconds: 150),
                       placeholder: (context, url) => Container(
                         color: Theme.of(context)
                             .colorScheme

@@ -8,6 +8,7 @@ import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
 import 'package:another_iptv_player/utils/rating_utils.dart';
+import 'package:another_iptv_player/utils/limiter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Un film / une série TMDB, avec sa version dans l'abonnement si elle existe.
@@ -101,7 +102,7 @@ class DiscoveryService {
     bool keepMissing = false,
   }) async {
     await Future.wait([CatalogIndex.ensureLoaded(), _loadVerified()]);
-    final items = await pool(list, 12, _matchOne);
+    final items = await pool(list, 8, _matchOne);
     final out = <DiscoveryEntry>[];
     final seen = <String>{};
     for (var i = 0; i < list.length; i++) {
@@ -117,6 +118,10 @@ class DiscoveryService {
   }
 
   static final Map<String, bool> _verified = {};
+
+  /// Vérifications auprès du fournisseur : 3 à la fois maximum, pour ne pas
+  /// ralentir le chargement des affiches (souvent hébergées chez lui).
+  static final Limiter _providerLimiter = Limiter(3);
   static bool _verifiedLoaded = false;
   static Timer? _saveTimer;
   static const _verifiedPref = 'discovery_verified_v1';
@@ -185,7 +190,9 @@ class DiscoveryService {
       final repo = AppState.xtreamCodeRepository;
       final info = repo == null
           ? null
-          : await repo.getVodInfo(item.id).timeout(const Duration(seconds: 5));
+          : await _providerLimiter.run(
+              () => repo.getVodInfo(item.id).timeout(const Duration(seconds: 5)),
+            );
       final data = info?['info'] is Map ? info!['info'] as Map : info;
       final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');
       final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';
