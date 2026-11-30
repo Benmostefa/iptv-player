@@ -213,13 +213,13 @@ class TmdbService {
   }
 
   static String _hash(String s) {
-    // FNV-1a 64 bits : nom de fichier court et stable.
-    var h = 0xcbf29ce484222325;
+    // Deux FNV-1a 32 bits : nom de fichier court et stable.
+    var a = 0x811c9dc5, b = 0x01000193;
     for (final c in s.codeUnits) {
-      h ^= c;
-      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+      a = ((a ^ c) * 0x01000193) & 0xFFFFFFFF;
+      b = ((b ^ c) * 0x0100019d) & 0xFFFFFFFF;
     }
-    return h.toUnsigned(64).toRadixString(16);
+    return '${a.toRadixString(16)}${b.toRadixString(16)}${s.length}';
   }
 
   /// Durée de validité selon le type de données.
