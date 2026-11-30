@@ -1,0 +1,252 @@
+import 'package:another_iptv_player/models/playlist_model.dart';
+import 'package:another_iptv_player/screens/actor_search_screen.dart';
+import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/widgets/kids_guard.dart';
+import 'package:another_iptv_player/widgets/subscription_account_card.dart';
+import 'package:flutter/material.dart';
+
+/// Barre du haut façon Netflix : Films, Séries, TV, Favoris à gauche ;
+/// recherche, réglages et profil à droite.
+class TopNavBar extends StatelessWidget {
+  final int currentIndex;
+  final void Function(int index) onSelect;
+  final VoidCallback onSearch;
+  final Playlist playlist;
+  final void Function(Playlist updated) onRenewed;
+
+  const TopNavBar({
+    super.key,
+    required this.currentIndex,
+    required this.onSelect,
+    required this.onSearch,
+    required this.playlist,
+    required this.onRenewed,
+  });
+
+  // Index des pages : 0 favoris/historique, 1 TV, 2 films, 3 séries, 4 réglages.
+  static const _items = <(String, int)>[
+    ('Films', 2),
+    ('Séries', 3),
+    ('TV en direct', 1),
+    ('Mes favoris', 0),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      elevation: 2,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              const SizedBox(width: 24),
+              Text(
+                'IPTV',
+                style: TextStyle(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 24,
+                  letterSpacing: 2,
+                ),
+              ),
+              const SizedBox(width: 32),
+              for (final it in _items) _navItem(context, it.$1, it.$2),
+              const Spacer(),
+              if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
+              IconButton(
+                tooltip: 'Rechercher par acteur / réalisateur',
+                icon: const Icon(Icons.person_search),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ActorSearchScreen()),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Rechercher',
+                icon: const Icon(Icons.search),
+                onPressed: onSearch,
+              ),
+              IconButton(
+                tooltip: 'Réglages',
+                icon: Icon(
+                  Icons.settings,
+                  color: currentIndex == 4 ? scheme.primary : null,
+                ),
+                onPressed: () => onSelect(4),
+              ),
+              const SizedBox(width: 8),
+              ProfileButton(playlist: playlist, onRenewed: onRenewed),
+              const SizedBox(width: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navItem(BuildContext context, String label, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = currentIndex == index;
+    return InkWell(
+      onTap: () => onSelect(index),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                color: selected ? scheme.onSurface : scheme.onSurface.withOpacity(0.65),
+              ),
+            ),
+            const SizedBox(height: 6),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              height: 3,
+              width: selected ? 28 : 0,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Icône de profil : nom + jours restants ; un clic ouvre "Mon abonnement"
+/// (état, appareils connectés, nouveau code).
+class ProfileButton extends StatefulWidget {
+  final Playlist playlist;
+  final void Function(Playlist updated) onRenewed;
+  const ProfileButton({super.key, required this.playlist, required this.onRenewed});
+
+  @override
+  State<ProfileButton> createState() => _ProfileButtonState();
+}
+
+class _ProfileButtonState extends State<ProfileButton> {
+  int? _daysLeft;
+  bool _expired = false;
+
+  Playlist get _playlist =>
+      AppState.currentPlaylist?.id == widget.playlist.id ? AppState.currentPlaylist! : widget.playlist;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final p = _playlist;
+    final s = await checkXtreamAccount(p.url ?? '', p.username ?? '', p.password ?? '');
+    if (!mounted) return;
+    setState(() {
+      _expired = !s.ok;
+      _daysLeft = s.expires?.difference(DateTime.now()).inDays;
+    });
+  }
+
+  Future<void> _open() async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(8),
+            child: SubscriptionAccountCard(
+              playlist: _playlist,
+              onRenewed: (updated) {
+                Navigator.of(ctx).pop();
+                widget.onRenewed(updated);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _playlist.name;
+    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
+    final Color badgeColor;
+    final String badge;
+    if (_expired) {
+      badgeColor = Colors.red;
+      badge = 'Expiré';
+    } else if (_daysLeft == null) {
+      badgeColor = Colors.grey;
+      badge = '…';
+    } else {
+      badgeColor = _daysLeft! <= 3
+          ? Colors.red
+          : _daysLeft! <= 7
+              ? Colors.orange
+              : Colors.green;
+      badge = '${_daysLeft!} j restants';
+    }
+    return Tooltip(
+      message: 'Mon abonnement (nouveau code, appareils connectés)',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: _open,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                child: Text(
+                  initial,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onPrimary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Container(
+                    margin: const EdgeInsets.only(top: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      badge,
+                      style: TextStyle(color: badgeColor, fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              const Icon(Icons.arrow_drop_down),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

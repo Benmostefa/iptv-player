@@ -63,15 +63,25 @@ class AwardDef {
   final String name;
   final String subtitle;
   final bool isTv;
-  final List<(String, int)> winners; // (titre original, année)
+  /// (titre original, année). Films : année de SORTIE du film ;
+  /// séries : année de la CÉRÉMONIE.
+  final List<(String, int)> winners;
   final Color color;
+
+  /// Écart entre l'année de sortie et la cérémonie (Oscars : +1).
+  final int awardYearOffset;
+
   const AwardDef(
     this.name,
     this.subtitle, {
     required this.winners,
     this.isTv = false,
     this.color = const Color(0xFF8A6D1D),
+    this.awardYearOffset = 0,
   });
+
+  /// Nom court pour les étiquettes ("Oscar", "Emmy"...).
+  String get shortName => name.replaceAll(' Awards', '').replaceAll('Oscars', 'Oscar');
 }
 
 class DiscoveryCatalog {
@@ -291,7 +301,7 @@ class DiscoveryCatalog {
   ];
 
   static const movieAwards = <AwardDef>[
-    AwardDef('Oscars', 'Meilleur film', color: Color(0xFFB8860B), winners: [
+    AwardDef('Oscars', 'Meilleur film', color: Color(0xFFB8860B), awardYearOffset: 1, winners: [
       ('One Battle After Another', 2025),
       ('Anora', 2024),
       ('Oppenheimer', 2023),
@@ -361,34 +371,83 @@ class DiscoveryCatalog {
 
   static const seriesAwards = <AwardDef>[
     AwardDef('Emmy Awards', 'Meilleure série dramatique', isTv: true, color: Color(0xFFB8860B), winners: [
+      ('The Pitt', 2026),
       ('The Pitt', 2025),
       ('Shōgun', 2024),
-      ('Succession', 2018),
-      ('The Crown', 2016),
+      ('Succession', 2023),
+      ('Succession', 2022),
+      ('The Crown', 2021),
+      ('Succession', 2020),
+      ('Game of Thrones', 2019),
+      ('Game of Thrones', 2018),
       ("The Handmaid's Tale", 2017),
-      ('Game of Thrones', 2011),
-      ('Breaking Bad', 2008),
-      ('Homeland', 2011),
-      ('Mad Men', 2007),
-      ('Lost', 2004),
-      ('The Sopranos', 1999),
-      ('24', 2001),
-      ('The West Wing', 1999),
+      ('Game of Thrones', 2016),
+      ('Game of Thrones', 2015),
+      ('Breaking Bad', 2014),
+      ('Breaking Bad', 2013),
+      ('Homeland', 2012),
+      ('Mad Men', 2011),
+      ('Mad Men', 2010),
+      ('Mad Men', 2009),
+      ('Mad Men', 2008),
+      ('The Sopranos', 2007),
+      ('24', 2006),
+      ('Lost', 2005),
+      ('The Sopranos', 2004),
     ]),
     AwardDef('Emmy Awards', 'Meilleure comédie', isTv: true, color: Color(0xFF9E7B1E), winners: [
       ("Widow's Bay", 2026),
       ('The Studio', 2025),
-      ('Hacks', 2021),
-      ('The Bear', 2022),
-      ('Ted Lasso', 2020),
-      ("Schitt's Creek", 2015),
-      ('Fleabag', 2016),
-      ('The Marvelous Mrs. Maisel', 2017),
-      ('Veep', 2012),
-      ('Modern Family', 2009),
-      ('30 Rock', 2006),
-      ('The Office', 2005),
-      ('Arrested Development', 2003),
+      ('Hacks', 2024),
+      ('The Bear', 2023),
+      ('Ted Lasso', 2022),
+      ('Ted Lasso', 2021),
+      ("Schitt's Creek", 2020),
+      ('Fleabag', 2019),
+      ('The Marvelous Mrs. Maisel', 2018),
+      ('Veep', 2017),
+      ('Veep', 2016),
+      ('Veep', 2015),
+      ('Modern Family', 2014),
+      ('Modern Family', 2013),
+      ('Modern Family', 2012),
+      ('Modern Family', 2011),
+      ('Modern Family', 2010),
+      ('30 Rock', 2009),
+      ('30 Rock', 2008),
+      ('30 Rock', 2007),
+      ('The Office', 2006),
+    ]),
+    AwardDef('Golden Globes', 'Meilleure série dramatique', isTv: true, color: Color(0xFF7A5C12), winners: [
+      ('The Pitt', 2026),
+      ('Shōgun', 2025),
+      ('Succession', 2024),
+      ('House of the Dragon', 2023),
+      ('Succession', 2022),
+      ('The Crown', 2021),
+      ('Succession', 2020),
+      ('The Americans', 2019),
+      ("The Handmaid's Tale", 2018),
+      ('The Crown', 2017),
+      ('Mr. Robot', 2016),
+      ('The Affair', 2015),
+      ('Breaking Bad', 2014),
+      ('Homeland', 2013),
+      ('Homeland', 2012),
+    ]),
+    AwardDef('Golden Globes', 'Meilleure comédie', isTv: true, color: Color(0xFF6B5014), winners: [
+      ('The Studio', 2026),
+      ('Hacks', 2025),
+      ('The Bear', 2024),
+      ('Abbott Elementary', 2023),
+      ('Hacks', 2022),
+      ("Schitt's Creek", 2021),
+      ('Fleabag', 2020),
+      ('The Kominsky Method', 2019),
+      ('The Marvelous Mrs. Maisel', 2018),
+      ('Atlanta', 2017),
+      ('Mozart in the Jungle', 2016),
+      ('Transparent', 2015),
     ]),
   ];
 

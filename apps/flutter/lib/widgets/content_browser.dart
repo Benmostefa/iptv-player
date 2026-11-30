@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/services/discovery_service.dart';
+import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:another_iptv_player/screens/discovery/home_feed.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
 import 'package:another_iptv_player/database/database.dart';
@@ -49,6 +51,14 @@ class _ContentBrowserState extends State<ContentBrowser> {
   static const _awards = '__awards__';
   static const _upcoming = '__upcoming__';
   static const _specials = {_home, _sagas, _studios, _directors, _awards, _upcoming};
+  static const _year = '__year__';
+  static const _4k = '__4k__';
+  static const _kids = '__kids__';
+  static const _anim = '__anim__';
+
+  /// Afficher la deuxième rangée de filtres ("Plus").
+  bool _showMore = false;
+  final _moreScroll = ScrollController();
   static const _newCount = 300;
 
   final _chipScroll = ScrollController();
@@ -63,10 +73,21 @@ class _ContentBrowserState extends State<ContentBrowser> {
 
   bool get _isTv => widget.contentType == ContentType.series;
 
-  List<_Filter> get _filters => [
+  int get _thisYear => DateTime.now().year;
+
+  /// Filtres principaux (toujours visibles).
+  List<_Filter> get _primary => [
         const _Filter(_home, 'Accueil', Icons.home),
+        _Filter(_year, 'Nouveautés $_thisYear', Icons.fiber_new),
+        const _Filter(_4k, '4K', Icons.four_k),
+        _Filter(_kids, _isTv ? 'Séries pour enfants' : 'Films pour enfants', Icons.child_care),
+        const _Filter(_anim, 'Animation', Icons.animation),
+      ];
+
+  /// Filtres supplémentaires (bouton "Plus").
+  List<_Filter> get _secondary => [
         const _Filter(_all, 'Tous', Icons.apps),
-        const _Filter(_new, 'Nouveautés', Icons.fiber_new),
+        const _Filter(_new, 'Ajouts récents', Icons.schedule),
         const _Filter(_sagas, 'Sagas', Icons.collections_bookmark),
         _Filter(_studios, _isTv ? 'Plateformes' : 'Studios', Icons.business),
         _Filter(_directors, _isTv ? 'Créateurs' : 'Réalisateurs', Icons.videocam),
@@ -97,6 +118,7 @@ class _ContentBrowserState extends State<ContentBrowser> {
   @override
   void dispose() {
     _chipScroll.dispose();
+    _moreScroll.dispose();
     _gridScroll.dispose();
     super.dispose();
   }
@@ -142,12 +164,50 @@ class _ContentBrowserState extends State<ContentBrowser> {
   Future<List<ContentItem>> _itemsFor(String filter) =>
       _cache[filter] ??= _computeItems(filter);
 
+  static final _kidsWords = RegExp(
+    r'enfant|kids|jeunesse|famille|family|junior|disney|pixar|dessin|cartoon',
+    caseSensitive: false,
+  );
+  static final _animWords = RegExp(r'anim|cartoon|dessin', caseSensitive: false);
+
+  /// Contenus des catégories du fournisseur dont le nom correspond.
+  List<ContentItem> _fromCategories(RegExp words) {
+    final ids = {
+      for (final c in widget.categories)
+        if (words.hasMatch(c.category.categoryName)) c.category.categoryId,
+    };
+    return _allItems.where((i) => ids.contains(_categoryOf(i))).toList();
+  }
+
   Future<List<ContentItem>> _computeItems(String filter) async {
     List<ContentItem> raw;
     if (filter == _all) {
       raw = _allItems;
     } else if (filter == _new) {
       raw = _allItems.take(_newCount * 2).toList();
+    } else if (filter == _year) {
+      final y = '$_thisYear';
+      raw = _allItems.where((i) => TitleNormalizer.parse(i.name).year == y).toList();
+      if (raw.isEmpty) {
+        final prev = '${_thisYear - 1}';
+        raw = _allItems.where((i) => TitleNormalizer.parse(i.name).year == prev).toList();
+      }
+    } else if (filter == _4k) {
+      raw = _allItems.where((i) => TitleNormalizer.parse(i.name).qualityRank >= 4).toList();
+    } else if (filter == _kids || filter == _anim) {
+      // Listes TMDB (famille / animation) + catégories du fournisseur.
+      final fromTmdb = await DiscoveryService.genre(
+        isTv: _isTv,
+        kids: filter == _kids,
+      );
+      final seen = <String>{};
+      raw = [];
+      for (final i in [
+        ...fromTmdb,
+        ..._fromCategories(filter == _kids ? _kidsWords : _animWords),
+      ]) {
+        if (seen.add(i.id)) raw.add(i);
+      }
     } else {
       raw = _allItems.where((i) => _categoryOf(i) == filter).toList();
     }
@@ -235,69 +295,108 @@ class _ContentBrowserState extends State<ContentBrowser> {
     return const SizedBox.shrink();
   }
 
-  Widget _buildFilterBar(BuildContext context) {
+  Widget _chip(BuildContext context, _Filter f) {
     final scheme = Theme.of(context).colorScheme;
-    final filters = _filters;
-    return Listener(
-      onPointerSignal: _onWheel,
-      child: SizedBox(
-        height: 56,
-        child: Scrollbar(
-          controller: _chipScroll,
-          thickness: 3,
-          child: ListView.separated(
-            controller: _chipScroll,
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            itemCount: filters.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (context, i) {
-              final f = filters[i];
-              final selected = f.id == _selected;
-              return Material(
-                color: selected
-                    ? scheme.primary
-                    : scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(20),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () => _select(f.id),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    alignment: Alignment.center,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (f.icon != null) ...[
-                          Icon(
-                            f.icon,
-                            size: 18,
-                            color: selected
-                                ? scheme.onPrimary
-                                : scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(
-                          f.label,
-                          style: TextStyle(
-                            fontWeight:
-                                selected ? FontWeight.bold : FontWeight.w500,
-                            color: selected
-                                ? scheme.onPrimary
-                                : scheme.onSurface,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+    final selected = f.id == _selected;
+    return Material(
+      color: selected ? scheme.primary : scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => _select(f.id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (f.icon != null) ...[
+                Icon(
+                  f.icon,
+                  size: 18,
+                  color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
                 ),
-              );
-            },
+                const SizedBox(width: 6),
+              ],
+              Text(
+                f.label,
+                style: TextStyle(
+                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                  color: selected ? scheme.onPrimary : scheme.onSurface,
+                ),
+              ),
+            ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _chipRow(BuildContext context, List<Widget> chips, ScrollController controller) {
+    return Listener(
+      onPointerSignal: (e) {
+        if (e is PointerScrollEvent && controller.hasClients) {
+          final d = e.scrollDelta.dy != 0 ? e.scrollDelta.dy : e.scrollDelta.dx;
+          final p = controller.position;
+          controller.jumpTo((p.pixels + d).clamp(p.minScrollExtent, p.maxScrollExtent));
+        }
+      },
+      child: SizedBox(
+        height: 52,
+        child: ListView.separated(
+          controller: controller,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          itemCount: chips.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (_, i) => chips[i],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = _secondary;
+    final selectedInSecondary = secondary.any((f) => f.id == _selected);
+    final selectedLabel = selectedInSecondary
+        ? secondary.firstWhere((f) => f.id == _selected).label
+        : null;
+    final open = _showMore;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _chipRow(context, [
+          for (final f in _primary) _chip(context, f),
+          // Filtre choisi dans "Plus" : reste visible dans la 1re rangée.
+          if (selectedLabel != null && !open) _chip(context, _Filter(_selected, selectedLabel, Icons.check)),
+          Material(
+            color: open ? scheme.secondaryContainer : Colors.transparent,
+            shape: StadiumBorder(side: BorderSide(color: scheme.outline)),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => setState(() => _showMore = !_showMore),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(open ? Icons.expand_less : Icons.add, size: 18),
+                    const SizedBox(width: 4),
+                    Text(open ? 'Moins' : 'Plus'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ], _chipScroll),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          child: open
+              ? _chipRow(context, [for (final f in secondary) _chip(context, f)], _moreScroll)
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
     );
   }
 

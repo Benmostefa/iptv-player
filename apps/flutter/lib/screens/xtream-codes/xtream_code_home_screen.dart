@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/widgets/top_nav_bar.dart';
+import 'package:another_iptv_player/screens/xtream-codes/xtream_code_data_loader_screen.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
 import 'package:another_iptv_player/widgets/content_browser.dart';
 import 'package:another_iptv_player/widgets/update_dialog.dart';
@@ -68,6 +70,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     );
     AppState.xtreamCodeRepository = repository;
     _controller = XtreamCodeHomeController(false);
+    // Ouvre directement sur les Films (comme Netflix).
+    _controller.onNavigationTap(2);
   }
 
   @override
@@ -128,10 +132,30 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     XtreamCodeHomeController controller,
     BoxConstraints constraints,
   ) {
+    // Grand écran : barre en haut (Films, Séries, TV, Favoris ... profil),
+    // plus de barre latérale.
     return Scaffold(
-      body: Row(
+      body: Column(
         children: [
-          _buildDesktopNavigationBar(context, controller, constraints),
+          TopNavBar(
+            currentIndex: controller.currentIndex,
+            onSelect: controller.onNavigationTap,
+            onSearch: () => _navigateToSearch(
+              context,
+              controller.currentIndex == 1
+                  ? ContentType.liveStream
+                  : controller.currentIndex == 3
+                      ? ContentType.series
+                      : ContentType.vod,
+            ),
+            playlist: widget.playlist,
+            onRenewed: (updated) => Navigator.of(context).pushAndRemoveUntil(
+              MaterialPageRoute(
+                builder: (_) => XtreamCodeDataLoaderScreen(playlist: updated),
+              ),
+              (route) => false,
+            ),
+          ),
           Expanded(child: _buildPageView(controller)),
         ],
       ),
@@ -175,8 +199,10 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     ContentType contentType,
     XtreamCodeHomeController controller,
   ) {
+    final wide = MediaQuery.of(context).size.width >= _desktopBreakpoint;
     return Scaffold(
-      appBar: _buildAppBar(context, controller, contentType),
+      // Grand écran : les boutons sont dans la barre du haut.
+      appBar: wide ? null : _buildAppBar(context, controller, contentType),
       body: contentType == ContentType.liveStream
           ? _buildCategoryList(categories, contentType)
           : ContentBrowser(

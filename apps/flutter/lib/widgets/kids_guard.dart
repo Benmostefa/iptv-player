@@ -140,7 +140,7 @@ class _KidsGuardState extends State<KidsGuard> {
         if (widget.showEye)
         Positioned(
           left: 6,
-          top: widget.compact ? 26 : 6,
+          top: widget.compact ? 34 : 6,
           child: Material(
             color: Colors.black54,
             shape: const CircleBorder(),

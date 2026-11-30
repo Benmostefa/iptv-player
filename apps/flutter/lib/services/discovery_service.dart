@@ -2,6 +2,7 @@ import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/catalog_index.dart';
+import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
 
@@ -9,8 +10,26 @@ import 'package:another_iptv_player/utils/content_grouping.dart';
 class DiscoveryEntry {
   final TmdbItem tmdb;
   final ContentItem? item;
-  const DiscoveryEntry(this.tmdb, this.item);
+
+  /// Étiquette affichée sous l'affiche (ex. "Emmy 2018, 2019").
+  final String? label;
+
+  /// Année servant au tri (ex. année de la dernière récompense).
+  final int? sortYear;
+
+  /// Nombre d'Emmys / d'Oscars gagnés (via IMDb/OMDb), si connu.
+  final int? wins;
+
+  const DiscoveryEntry(this.tmdb, this.item, {this.label, this.sortYear, this.wins});
   bool get available => item != null;
+
+  DiscoveryEntry copyWith({String? label, int? sortYear, int? wins}) => DiscoveryEntry(
+        tmdb,
+        item,
+        label: label ?? this.label,
+        sortYear: sortYear ?? this.sortYear,
+        wins: wins ?? this.wins,
+      );
 }
 
 /// Croise les listes TMDB (tendances, sagas, studios...) avec le catalogue
@@ -145,6 +164,25 @@ class DiscoveryService {
     return match(filtered, keepMissing: true);
   }
 
+  /// Films / séries pour enfants (famille) ou d'animation, disponibles.
+  static Future<List<ContentItem>> genre({required bool isTv, required bool kids}) async {
+    if (!await _tmdb.isConfigured) return [];
+    final genres = isTv ? (kids ? '10762' : '16') : (kids ? '10751' : '16');
+    final list = await _tmdb.fetchList(
+      '/discover/${isTv ? 'tv' : 'movie'}',
+      params: {
+        'with_genres': genres,
+        'sort_by': 'popularity.desc',
+        // Pour enfants : sans horreur ni thriller.
+        if (kids) 'without_genres': '27,53',
+      },
+      pages: 15,
+      isTv: isTv,
+    );
+    final matched = await match(list);
+    return matched.map((e) => e.item!).toList();
+  }
+
   // ---- Sagas, studios, récompenses ----------------------------------
 
   static Future<List<DiscoveryEntry>> saga(
@@ -225,13 +263,50 @@ class DiscoveryService {
   }
 
   static Future<List<DiscoveryEntry>> award(AwardDef award) async {
-    final list = <TmdbItem>[];
+    // Une série peut gagner plusieurs années : on regroupe les années.
+    final years = <String, List<int>>{};
+    final order = <String>[];
+    final releaseYear = <String, int>{};
     for (final w in award.winners) {
-      final t = await _tmdb.searchItem(w.$1, isTv: award.isTv, year: award.isTv ? null : '${w.$2}');
-      if (t != null) list.add(t);
+      final ceremony = w.$2 + award.awardYearOffset;
+      if (!years.containsKey(w.$1)) {
+        order.add(w.$1);
+        releaseYear[w.$1] = w.$2;
+      }
+      years.putIfAbsent(w.$1, () => []).add(ceremony);
     }
-    return match(list, keepMissing: true);
+
+    final list = <TmdbItem>[];
+    final yearsById = <int, List<int>>{};
+    for (final title in order) {
+      final t = await _tmdb.searchItem(
+        title,
+        isTv: award.isTv,
+        year: award.isTv ? null : '${releaseYear[title]}',
+      );
+      if (t != null) {
+        list.add(t);
+        yearsById[t.id] = years[title]!..sort();
+      }
+    }
+    final matched = await match(list, keepMissing: true);
+
+    final omdb = await OmdbService.instance.getApiKey() != null;
+    return Future.wait(matched.map((e) async {
+      final ys = yearsById[e.tmdb.id] ?? const <int>[];
+      int? wins;
+      if (omdb) {
+        final imdb = await _tmdb.imdbIdOf(e.tmdb.id, isTv: award.isTv);
+        wins = await OmdbService.instance.wins(imdb, isTv: award.isTv);
+      }
+      return e.copyWith(
+        label: ys.isEmpty ? null : '${award.shortName} ${ys.join(', ')}',
+        sortYear: ys.isEmpty ? null : ys.last,
+        wins: wins,
+      );
+    }));
   }
+
 
   /// Image + logo pour la tuile d'une saga.
   static final Map<String, Future<({String? backdrop, String? logo})>> _sagaArt = {};

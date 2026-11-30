@@ -184,6 +184,7 @@ class InfoPosterTile extends StatelessWidget {
   const InfoPosterTile({super.key, required this.entry, this.width = 145, this.showDate = true});
 
   String? _date() {
+    if (entry.label != null) return entry.label;
     final d = entry.tmdb.date;
     if (d == null || d.length < 10) return entry.tmdb.year;
     return '${d.substring(8, 10)}/${d.substring(5, 7)}/${d.substring(0, 4)}';
@@ -223,6 +224,37 @@ class InfoPosterTile extends StatelessWidget {
                         alignment: Alignment.center,
                         padding: const EdgeInsets.all(8),
                         child: Text(entry.tmdb.title, textAlign: TextAlign.center),
+                      ),
+                    if (entry.wins != null && entry.wins! > 0)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Tooltip(
+                          message: '${entry.wins} ${entry.tmdb.isTv ? 'Emmy Awards' : 'Oscars'} gagnés',
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFB8860B),
+                              borderRadius: BorderRadius.circular(10),
+                              boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black54)],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.emoji_events, size: 14, color: Colors.white),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '${entry.wins}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     Positioned(
                       left: 0,
@@ -384,10 +416,35 @@ class DiscoveryGridScreen extends StatelessWidget {
   }
 }
 
+/// Tri d'une grille de résultats.
+enum DiscoverySort { original, yearDesc, yearAsc, wins }
+
 class DiscoveryGrid extends StatelessWidget {
   final Future<List<DiscoveryEntry>> future;
   final bool showMissing;
-  const DiscoveryGrid({super.key, required this.future, this.showMissing = true});
+  final DiscoverySort sort;
+  const DiscoveryGrid({
+    super.key,
+    required this.future,
+    this.showMissing = true,
+    this.sort = DiscoverySort.original,
+  });
+
+  List<DiscoveryEntry> _sorted(List<DiscoveryEntry> list) {
+    final l = [...list];
+    int year(DiscoveryEntry e) => e.sortYear ?? int.tryParse(e.tmdb.year ?? '') ?? 0;
+    switch (sort) {
+      case DiscoverySort.original:
+        return l;
+      case DiscoverySort.yearDesc:
+        l.sort((a, b) => year(b).compareTo(year(a)));
+      case DiscoverySort.yearAsc:
+        l.sort((a, b) => year(a).compareTo(year(b)));
+      case DiscoverySort.wins:
+        l.sort((a, b) => (b.wins ?? 0).compareTo(a.wins ?? 0));
+    }
+    return l;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -397,7 +454,7 @@ class DiscoveryGrid extends StatelessWidget {
         if (snap.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
         }
-        final all = snap.data ?? [];
+        final all = _sorted(snap.data ?? []);
         final entries = showMissing ? all : all.where((e) => e.available).toList();
         if (entries.isEmpty) {
           return const Center(

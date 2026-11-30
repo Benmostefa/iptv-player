@@ -100,7 +100,7 @@ class ContentCard extends StatelessWidget {
                   if (isRecent)
                     Positioned(
                       top: 4,
-                      left: 4,
+                      right: 4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -202,9 +202,10 @@ class ContentCard extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final formattedRating = formatRating(rating);
 
+    // Note en haut à gauche (le cœur des favoris est à droite).
     return Positioned(
       top: 6,
-      right: 6,
+      left: 6,
       child: Semantics(
         label: 'Rating $formattedRating',
         child: Container(

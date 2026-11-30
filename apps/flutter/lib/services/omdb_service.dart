@@ -67,4 +67,30 @@ class OmdbService {
     _cache[imdbId] = rating;
     return rating;
   }
+
+  final Map<String, String?> _awardsCache = {};
+
+  /// Texte des récompenses OMDb ("Won 59 Primetime Emmys. 400 wins...").
+  Future<String?> awardsText(String? imdbId) async {
+    if (imdbId == null || imdbId.isEmpty) return null;
+    if (_awardsCache.containsKey(imdbId)) return _awardsCache[imdbId];
+    final key = await getApiKey();
+    if (key == null) return null;
+    final data = await _query(imdbId, key);
+    final a = data?['Awards'];
+    final text = (a is String && a != 'N/A') ? a : null;
+    _awardsCache[imdbId] = text;
+    return text;
+  }
+
+  /// Nombre d'Emmys (séries) ou d'Oscars (films) gagnés, ou null.
+  Future<int?> wins(String? imdbId, {required bool isTv}) async {
+    final text = await awardsText(imdbId);
+    if (text == null) return null;
+    final re = isTv
+        ? RegExp(r'Won (\d+) Primetime Emmys?', caseSensitive: false)
+        : RegExp(r'Won (\d+) Oscars?', caseSensitive: false);
+    final m = re.firstMatch(text);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
 }

@@ -573,6 +573,18 @@ class TmdbService {
     return list;
   }
 
+  final Map<String, String?> _imdbIdCache = {};
+
+  /// Identifiant IMDb d'un film / d'une série.
+  Future<String?> imdbIdOf(int id, {required bool isTv}) async {
+    final key = '${isTv ? 'tv' : 'movie'}:$id';
+    if (_imdbIdCache.containsKey(key)) return _imdbIdCache[key];
+    final data = await _get('/${isTv ? 'tv' : 'movie'}/$id/external_ids', {});
+    final imdb = data?['imdb_id'] as String?;
+    _imdbIdCache[key] = imdb;
+    return imdb;
+  }
+
   final Map<String, String?> _logoCache = {};
 
   /// Logo du titre (PNG transparent) : français, sinon anglais, sinon autre.

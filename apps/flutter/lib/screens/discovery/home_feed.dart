@@ -7,6 +7,7 @@ import 'package:another_iptv_player/screens/actor_search_screen.dart';
 import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
+import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
@@ -521,14 +522,82 @@ class _SagaScreenState extends State<SagaScreen> {
 void openAward(BuildContext context, AwardDef a) {
   Navigator.push(
     context,
-    MaterialPageRoute(
-      builder: (_) => DiscoveryGridScreen(
-        title: '${a.name} · ${a.subtitle}',
-        subtitle: 'Les lauréats, du plus récent au plus ancien',
-        future: DiscoveryService.award(a),
-      ),
-    ),
+    MaterialPageRoute(builder: (_) => AwardScreen(award: a)),
   );
+}
+
+/// Lauréats d'une récompense, avec tri par année ou par nombre de trophées.
+class AwardScreen extends StatefulWidget {
+  final AwardDef award;
+  const AwardScreen({super.key, required this.award});
+
+  @override
+  State<AwardScreen> createState() => _AwardScreenState();
+}
+
+class _AwardScreenState extends State<AwardScreen> {
+  late final Future<List<DiscoveryEntry>> _future;
+  DiscoverySort _sort = DiscoverySort.yearDesc;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = DiscoveryService.award(widget.award);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.award;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${a.name} · ${a.subtitle}'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SegmentedButton<DiscoverySort>(
+              segments: [
+                const ButtonSegment(
+                  value: DiscoverySort.yearDesc,
+                  icon: Icon(Icons.arrow_downward),
+                  label: Text('Plus récents'),
+                ),
+                const ButtonSegment(
+                  value: DiscoverySort.yearAsc,
+                  icon: Icon(Icons.arrow_upward),
+                  label: Text('Plus anciens'),
+                ),
+                ButtonSegment(
+                  value: DiscoverySort.wins,
+                  icon: const Icon(Icons.emoji_events),
+                  label: Text(a.isTv ? "Nombre d'Emmys" : "Nombre d'Oscars"),
+                ),
+              ],
+              selected: {_sort},
+              onSelectionChanged: (v) => setState(() => _sort = v.first),
+            ),
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          FutureBuilder<String?>(
+            future: OmdbService.instance.getApiKey(),
+            builder: (context, snap) => snap.connectionState == ConnectionState.done && snap.data == null
+                ? const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Text(
+                      'Astuce : ajoute la clé OMDb (Réglages → Note IMDb) pour voir le nombre de trophées de chaque titre.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          Expanded(child: DiscoveryGrid(key: ValueKey(_sort), future: _future, sort: _sort)),
+        ],
+      ),
+    );
+  }
 }
 
 /// Page "Sagas" (grille de toutes les sagas).
