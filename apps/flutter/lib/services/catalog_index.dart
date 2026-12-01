@@ -41,19 +41,31 @@ class CatalogIndex {
   /// Coupe "harry potter 1 ecole sorciers harry potter philosophers stone"
   /// en ["harry potter 1 ecole sorciers", "harry potter philosophers stone"].
   static List<List<String>> segmentsOf(List<String> tokens) {
-    if (tokens.length < 4) return [tokens];
-    final first = tokens.first;
-    final out = <List<String>>[];
-    var current = <String>[];
-    for (var i = 0; i < tokens.length; i++) {
-      if (i > 0 && tokens[i] == first && current.length >= 2) {
-        out.add(current);
-        current = <String>[];
+    final out = <List<String>>[tokens];
+    if (tokens.length >= 4) {
+      final first = tokens.first;
+      final parts = <List<String>>[];
+      var current = <String>[];
+      for (var i = 0; i < tokens.length; i++) {
+        if (i > 0 && tokens[i] == first && current.length >= 2) {
+          parts.add(current);
+          current = <String>[];
+        }
+        current.add(tokens[i]);
       }
-      current.add(tokens[i]);
+      parts.add(current);
+      if (parts.length > 1) out.addAll(parts);
     }
-    out.add(current);
-    return out.length > 1 ? [tokens, ...out] : [tokens];
+    // Numéro de collection ajouté par le fournisseur devant le titre :
+    // "X-Men 8 Deadpool 1" → aussi "Deadpool 1", "Marvel 12 Thor" → "Thor".
+    for (var i = 1; i <= 3 && i < tokens.length - 1; i++) {
+      if (_number.hasMatch(tokens[i])) {
+        final rest = tokens.sublist(i + 1);
+        if (!_number.hasMatch(rest.first)) out.add(rest);
+        break;
+      }
+    }
+    return out;
   }
 
   static final _number = RegExp(r'^\d{1,2}$');
@@ -68,7 +80,12 @@ class CatalogIndex {
       // fournisseur ne compte pas (seulement pour les titres assez longs).
       if (!targetHasNumber) {
         final words = seg.where((t) => !_number.hasMatch(t)).toList();
-        if (words.length >= 3) seg = words;
+        if (words.length >= 3) {
+          seg = words;
+        } else if (seg.length >= 2 && seg.last == '1') {
+          // "Deadpool 1" = "Deadpool".
+          seg = seg.sublist(0, seg.length - 1);
+        }
       }
       final sc = similarity(target, seg);
       if (sc > best) best = sc;
@@ -151,12 +168,16 @@ class CatalogIndex {
           for (final e in list) {
             final y = int.tryParse(e.year ?? '');
             if (y != null) _moviesByYear.putIfAbsent(y, () => []).add(e);
-            if (e.tokens.isNotEmpty) _moviesByFirst.putIfAbsent(e.tokens.first, () => []).add(e);
+            for (final f in {for (final sg in e.segments) if (sg.isNotEmpty) sg.first}) {
+              _moviesByFirst.putIfAbsent(f, () => []).add(e);
+            }
           }
         }
         for (final list in seriesMap.values) {
           for (final e in list) {
-            if (e.tokens.isNotEmpty) _seriesByFirst.putIfAbsent(e.tokens.first, () => []).add(e);
+            for (final f in {for (final sg in e.segments) if (sg.isNotEmpty) sg.first}) {
+              _seriesByFirst.putIfAbsent(f, () => []).add(e);
+            }
           }
         }
       }
