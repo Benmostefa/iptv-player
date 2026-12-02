@@ -6,6 +6,7 @@ import 'package:another_iptv_player/widgets/update_dialog.dart';
 import 'package:another_iptv_player/screens/actor_search_screen.dart';
 import 'package:another_iptv_player/l10n/localization_extension.dart';
 import 'package:another_iptv_player/screens/search_screen.dart';
+import 'package:another_iptv_player/services/provider_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:another_iptv_player/controllers/xtream_code_home_controller.dart';
@@ -51,6 +52,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     super.initState();
     _initializeController();
     checkForUpdatesOnce(context);
+    // Mémorise le fournisseur (pour le choisir sans retaper le lien).
+    if (widget.playlist.url != null) ProviderDirectory.rememberIfNew(widget.playlist.url!);
   }
 
   @override

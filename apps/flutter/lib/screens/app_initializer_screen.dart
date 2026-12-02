@@ -1,7 +1,9 @@
 import 'package:another_iptv_player/models/playlist_model.dart';
 import 'package:another_iptv_player/screens/m3u/m3u_home_screen.dart';
 import 'package:another_iptv_player/screens/playlist_screen.dart';
+import 'package:another_iptv_player/screens/welcome_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../repositories/user_preferences.dart';
 import '../../services/app_state.dart';
 import '../../services/playlist_service.dart';
@@ -17,6 +19,7 @@ class AppInitializerScreen extends StatefulWidget {
 class _AppInitializerScreenState extends State<AppInitializerScreen> {
   bool _isLoading = true;
   Playlist? _lastPlaylist;
+  bool _showWelcome = false;
 
   @override
   void initState() {
@@ -35,6 +38,14 @@ class _AppInitializerScreenState extends State<AppInitializerScreen> {
       }
     }
 
+    if (_lastPlaylist == null) {
+      // Premier lancement (aucun abonnement) : fenêtre d'accueil.
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getBool(WelcomeScreen.seenKey) ?? false;
+      final none = (await PlaylistService.getPlaylists()).isEmpty;
+      _showWelcome = none && !seen;
+    }
+
     setState(() {
       _isLoading = false;
     });
@@ -47,7 +58,7 @@ class _AppInitializerScreenState extends State<AppInitializerScreen> {
     }
 
     if (_lastPlaylist == null) {
-      return const PlaylistScreen();
+      return _showWelcome ? const WelcomeScreen() : const PlaylistScreen();
     } else {
       switch (_lastPlaylist!.type) {
         case PlaylistType.xtream:

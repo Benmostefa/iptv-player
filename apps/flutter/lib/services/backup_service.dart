@@ -9,6 +9,7 @@ import 'package:another_iptv_player/services/service_locator.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/fanart_service.dart';
+import 'package:another_iptv_player/services/provider_directory.dart';
 import 'package:drift/drift.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,6 +28,7 @@ class BackupService {
     'fanart_api_key',
     'trakt_client_id',
     'trakt_client_secret',
+    'known_providers_v1',
   ];
 
   static AppDatabase get _db => getIt<AppDatabase>();
@@ -128,6 +130,14 @@ class BackupService {
         if ((await TmdbService.instance.getApiKey()) == null) {
           await TmdbService.instance.setApiKey(v);
         }
+      } else if (k == 'known_providers_v1' && v is String) {
+        try {
+          for (final m in json.decode(v) as List) {
+            if (m is Map && m['url'] is String) {
+              await ProviderDirectory.remember('${m['name'] ?? ''}', m['url'] as String);
+            }
+          }
+        } catch (_) {}
       } else if (k == 'fanart_api_key' && v is String) {
         if ((await FanartService.instance.getApiKey()) == null) {
           await FanartService.instance.setApiKey(v);

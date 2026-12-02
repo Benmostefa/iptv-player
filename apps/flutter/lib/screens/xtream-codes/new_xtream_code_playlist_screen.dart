@@ -1,5 +1,6 @@
 import 'package:another_iptv_player/l10n/localization_extension.dart';
 import 'package:another_iptv_player/screens/xtream-codes/xtream_code_data_loader_screen.dart';
+import 'package:another_iptv_player/services/provider_directory.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../controllers/playlist_controller.dart';
@@ -18,6 +19,7 @@ class NewXtreamCodePlaylistScreen extends StatefulWidget {
 class NewXtreamCodePlaylistScreenState
     extends State<NewXtreamCodePlaylistScreen> {
   final _formKey = GlobalKey<FormState>();
+  final Future<List<KnownProvider>> _known = ProviderDirectory.all();
   final _nameController = TextEditingController(text: 'Playlist-1');
   final _urlController = TextEditingController();
   final _usernameController = TextEditingController();
@@ -74,6 +76,28 @@ class NewXtreamCodePlaylistScreenState
                   SizedBox(height: 32),
                   _buildPlaylistNameField(colorScheme),
                   SizedBox(height: 20),
+                  FutureBuilder<List<KnownProvider>>(
+                    future: _known,
+                    builder: (context, snap) {
+                      final list = snap.data ?? const <KnownProvider>[];
+                      if (list.isEmpty) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final k in list)
+                              ActionChip(
+                                avatar: const Icon(Icons.dns, size: 18),
+                                label: Text(k.name),
+                                onPressed: () => _urlController.text = k.url,
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                   _buildUrlField(colorScheme),
                   SizedBox(height: 20),
                   _buildUsernameField(colorScheme),
@@ -488,6 +512,8 @@ class NewXtreamCodePlaylistScreenState
       );
 
       if (playlist != null) {
+        await ProviderDirectory.remember('', _urlController.text.trim());
+        if (!mounted) return;
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
