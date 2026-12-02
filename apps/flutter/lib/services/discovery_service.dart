@@ -8,6 +8,7 @@ import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
 import 'package:another_iptv_player/utils/rating_utils.dart';
+import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:another_iptv_player/utils/limiter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -105,9 +106,30 @@ class DiscoveryService {
     final items = await pool(list, 8, _matchOne);
     final out = <DiscoveryEntry>[];
     final seen = <String>{};
+    // Deux films TMDB reconnus comme le même film de l'abonnement
+    // (ex. "L'Âge de glace" et "L'Âge de glace 2") : on garde celui dont
+    // l'année colle le mieux ; l'autre reste affiché comme non disponible.
+    final owner = <String, int>{};
+    int gap(int i) {
+      final it = items[i]!;
+      final y = int.tryParse(TitleNormalizer.parse(it.name).year ?? '');
+      final ty = int.tryParse(list[i].year ?? '');
+      final yearGap = (y == null || ty == null) ? 50 : (y - ty).abs();
+      final num = RegExp(r'\b(\d)\b');
+      final a = num.firstMatch(TitleNormalizer.parse(it.name).key)?.group(1);
+      final b = num.firstMatch(TitleNormalizer.normalizeKey(list[i].title))?.group(1);
+      return yearGap + (a == b ? 0 : 20);
+    }
     for (var i = 0; i < list.length; i++) {
       final item = items[i];
-      if (item != null) {
+      if (item == null) continue;
+      final k = '${item.contentType.name}|${item.id}';
+      final prev = owner[k];
+      if (prev == null || gap(i) < gap(prev)) owner[k] = i;
+    }
+    for (var i = 0; i < list.length; i++) {
+      final item = items[i];
+      if (item != null && owner['${item.contentType.name}|${item.id}'] == i) {
         if (!seen.add('${item.contentType.name}|${item.id}')) continue;
         out.add(DiscoveryEntry(list[i], item));
       } else if (keepMissing) {
@@ -243,9 +265,37 @@ class DiscoveryService {
         _tmdb.fetchList('/trending/${isTv ? 'tv' : 'movie'}/day', pages: 3, isTv: isTv),
       );
 
+  /// Les mieux notés (sans les films en arabe, à ta demande).
   static Future<List<DiscoveryEntry>> topRated(bool isTv) => _available(
-        _tmdb.fetchList('/${isTv ? 'tv' : 'movie'}/top_rated', pages: 5, isTv: isTv),
+        _tmdb
+            .fetchList('/${isTv ? 'tv' : 'movie'}/top_rated', pages: 5, isTv: isTv)
+            .then((l) => l.where((t) => t.originalLanguage != 'ar').toList()),
       );
+
+  /// Tous les films d'un personnage (Batman, Spider-Man...).
+  static Future<List<DiscoveryEntry>> character(CharacterDef c) async {
+    final id = await _tmdb.keywordId(c.keyword);
+    if (id == null) return [];
+    final list = await _tmdb.fetchList(
+      '/discover/movie',
+      params: {
+        'with_keywords': '$id',
+        'sort_by': 'primary_release_date.asc',
+        'primary_release_date.lte': DateTime.now().toIso8601String().substring(0, 10),
+        'vote_count.gte': '50',
+        ..._realMovies,
+      },
+      pages: 4,
+      isTv: false,
+    );
+    return match(list, keepMissing: true);
+  }
+
+  static final Map<String, Future<String?>> _characterPhoto = {};
+
+  /// Image ronde du personnage : l'affiche de son film le plus connu.
+  static Future<String?> characterPhoto(CharacterDef c) =>
+      _characterPhoto[c.name] ??= _searchTitle(c.photoFrom, false).then((t) => t?.posterUrl);
 
   static Future<List<DiscoveryEntry>> popular(bool isTv) => _available(
         _tmdb.fetchList('/${isTv ? 'tv' : 'movie'}/popular', pages: 5, isTv: isTv),
@@ -291,6 +341,21 @@ class DiscoveryService {
 
   // ---- Sagas, studios, récompenses ----------------------------------
 
+  /// "Titre" ou "Titre|année" (pour les titres ambigus : "Batman|1989").
+  static Future<TmdbItem?> _searchTitle(String raw, bool isTv) {
+    final i = raw.lastIndexOf('|');
+    if (i > 0 && int.tryParse(raw.substring(i + 1)) != null) {
+      return _tmdb.searchItem(raw.substring(0, i), isTv: isTv, year: raw.substring(i + 1));
+    }
+    return _tmdb.searchItem(raw, isTv: isTv);
+  }
+
+  /// Ni documentaires (making-of), ni téléfilms, ni courts métrages.
+  static const Map<String, String> _realMovies = {
+    'without_genres': '99,10770',
+    'with_runtime.gte': '70',
+  };
+
   static Future<List<DiscoveryEntry>> saga(
     SagaDef saga, {
     bool chronological = false,
@@ -311,7 +376,7 @@ class DiscoveryService {
         _tmdb.collectionByName(saga.collectionQuery!),
         for (final extra in saga.extraCollections) _tmdb.collectionByName(extra),
       ]);
-      final extraTitles = pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
+      final extraTitles = pool(saga.titles, 6, (String title) => _searchTitle(title, saga.isTv));
       for (final r in results) {
         for (final t in r) {
           if (!list.any((x) => x.id == t.id)) list.add(t);
@@ -331,13 +396,18 @@ class DiscoveryService {
           'with_companies': '${company.id}',
           'sort_by': saga.isTv ? 'first_air_date.asc' : 'primary_release_date.asc',
           if (!saga.isTv) 'primary_release_date.lte': DateTime.now().toIso8601String().substring(0, 10),
+          if (!saga.isTv) ..._realMovies,
+          if (!saga.isTv) 'vote_count.gte': '100',
         },
         pages: 4,
         isTv: saga.isTv,
       ));
     } else {
-      final found = await pool(saga.titles, 6, (String title) => _tmdb.searchItem(title, isTv: saga.isTv));
-      list.addAll(found.whereType<TmdbItem>());
+      final found = await pool(saga.titles, 6, (String title) => _searchTitle(title, saga.isTv));
+      for (final t in found.whereType<TmdbItem>()) {
+        if (!list.any((x) => x.id == t.id)) list.add(t);
+      }
+      if (!saga.isTv) list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     }
     return match(list, keepMissing: true);
   }
@@ -354,20 +424,36 @@ class DiscoveryService {
         pages: 10,
         isTv: true,
       );
-    } else {
-      final company = await _tmdb.searchCompany(studio.companyQuery ?? studio.name);
-      if (company == null) return [];
+    } else if (studio.watchProvider != null) {
+      // Plateforme : tous les films proposés (ex. Netflix France).
       list = await _tmdb.fetchList(
         '/discover/movie',
         params: {
-          'with_companies': '${company.id}',
+          'with_watch_providers': '${studio.watchProvider}',
+          'watch_region': 'FR',
           'sort_by': 'popularity.desc',
+          ..._realMovies,
+        },
+        pages: 15,
+        isTv: false,
+      );
+    } else {
+      final id = studio.companyId ?? (await _tmdb.searchCompany(studio.companyQuery ?? studio.name))?.id;
+      if (id == null) return [];
+      list = await _tmdb.fetchList(
+        '/discover/movie',
+        params: {
+          'with_companies': '$id',
+          'sort_by': 'popularity.desc',
+          ..._realMovies,
         },
         pages: 10,
         isTv: false,
       );
     }
-    return match(list);
+    final found = await match(list);
+    // Rien dans l'abonnement : on montre quand même les films du studio.
+    return found.isNotEmpty ? found : match(list, keepMissing: true);
   }
 
   static Future<TmdbCompany?> studioInfo(StudioDef studio) {

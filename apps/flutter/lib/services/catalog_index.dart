@@ -14,7 +14,11 @@ class _Entry<T> {
   final T item;
   final String? year;
   final String key;
-  _Entry(this.item, this.year, this.key);
+
+  /// Morceaux du nom séparés par " - ", ":", "|" ou des parenthèses
+  /// ("James Bond 007 - Goldfinger", "Les Infiltrés (The Departed)").
+  final List<String> parts;
+  _Entry(this.item, this.year, this.key, [this.parts = const []]);
 
   List<String>? _tokens;
   List<String> get tokens => _tokens ??= CatalogIndex.tokensOf(key);
@@ -22,7 +26,14 @@ class _Entry<T> {
   List<List<String>>? _segments;
 
   /// Noms bilingues "Titre FR Titre EN" coupés en deux morceaux.
-  List<List<String>> get segments => _segments ??= CatalogIndex.segmentsOf(tokens);
+  List<List<String>> get segments => _segments ??= [
+        ...CatalogIndex.segmentsOf(tokens),
+        // Seulement si l'année est connue : elle évite qu'un morceau trop
+        // général ("Star Wars") soit pris pour un autre film.
+        if (year != null)
+          for (final p in parts)
+            if (CatalogIndex.tokensOf(p).isNotEmpty) CatalogIndex.tokensOf(p),
+      ];
 }
 
 /// Index en mémoire de tout le catalogue films / séries de la playlist
@@ -150,12 +161,12 @@ class CatalogIndex {
       final movieMap = <String, List<_Entry<VodStream>>>{};
       for (var i = 0; i < movies.length; i++) {
         final k = movieKeys[i];
-        movieMap.putIfAbsent(k[0], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0]));
+        movieMap.putIfAbsent(k[0], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n')));
       }
       final seriesMap = <String, List<_Entry<SeriesStream>>>{};
       for (var i = 0; i < series.length; i++) {
         final k = seriesKeys[i];
-        seriesMap.putIfAbsent(k[0], () => []).add(_Entry(series[i], k[1].isEmpty ? null : k[1], k[0]));
+        seriesMap.putIfAbsent(k[0], () => []).add(_Entry(series[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n')));
       }
 
       if (_playlistId == playlistId) {
@@ -189,7 +200,13 @@ class CatalogIndex {
   static List<List<String>> _parseAll(List<String> names) {
     return names.map((n) {
       final p = TitleNormalizer.parse(n);
-      return [p.key, p.year ?? ''];
+      final parts = p.title
+          .split(RegExp(r'\s[-–|]\s|:|\(|\)|\[|\]'))
+          .map(TitleNormalizer.normalizeKey)
+          .where((k) => k.isNotEmpty && k != p.key)
+          .toSet()
+          .join('\n');
+      return [p.key, p.year ?? '', parts];
     }).toList();
   }
 

@@ -590,6 +590,8 @@ class TmdbService {
     final tv = isTv ?? (mediaType == 'tv' || (m['name'] != null && m['title'] == null));
     final title = (tv ? m['name'] : m['title']) ?? m['title'] ?? m['name'];
     if (title is! String || title.isEmpty) return null;
+    // Projets sans titre ("Untitled James Bond Film") : on les cache.
+    if (title.toLowerCase().startsWith('untitled')) return null;
     return TmdbItem(
       id: id,
       isTv: tv,
@@ -670,11 +672,8 @@ class TmdbService {
     final key = 'collection|$query|$language';
     final cached = _listCache[key];
     if (cached != null) return cached.$2;
-    final search = await _get('/search/collection', {'query': query});
-    final results = search?['results'];
-    if (results is! List || results.isEmpty) return [];
-    final id = results.first is Map ? results.first['id'] : null;
-    if (id is! int) return [];
+    final id = await _collectionId(query);
+    if (id == null) return [];
     final list = await collectionParts(id);
     _listCache[key] = (DateTime.now(), list);
     return list;
@@ -682,13 +681,51 @@ class TmdbService {
 
   final Map<int, String?> _collectionOverview = {};
 
+  /// Trouve la bonne collection : le nom exact d'abord. Avant, on prenait
+  /// le 1er résultat ("Alien Collection" donnait "Alien Sharks Collection",
+  /// "Rocky Collection" donnait "Rocky Horror").
+  Future<int?> _collectionId(String query) async {
+    String norm(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'\b(the|collection|saga|la|le|les)\b'), ' ')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    final want = norm(query);
+    Future<int?> pick(String lang) async {
+      final search = await _get('/search/collection', {'query': query, 'language': lang});
+      final results = search?['results'];
+      if (results is! List || results.isEmpty) return null;
+      int? exact, starts;
+      for (final r in results) {
+        if (r is! Map || r['id'] is! int) continue;
+        final names = [r['name'], r['original_name']].whereType<String>().map(norm);
+        if (names.any((n) => n == want)) {
+          exact ??= r['id'] as int;
+        } else if (starts == null &&
+            names.any((n) => n.startsWith('$want ') && n.split(' ').length <= want.split(' ').length + 1)) {
+          starts = r['id'] as int;
+        }
+      }
+      return exact ?? starts ?? (results.first is Map ? results.first['id'] as int? : null);
+    }
+    return await pick('en-US') ?? await pick(language);
+  }
+
+  /// Identifiant d'un mot-clé TMDB (ex. "batman", "spider-man").
+  Future<int?> keywordId(String name) async {
+    final data = await _get('/search/keyword', {'query': name});
+    final results = data?['results'];
+    if (results is! List) return null;
+    for (final r in results) {
+      if (r is Map && (r['name'] as String?)?.toLowerCase() == name.toLowerCase()) return r['id'] as int?;
+    }
+    return results.isNotEmpty && results.first is Map ? results.first['id'] as int? : null;
+  }
+
   /// Résumé d'une saga (collection TMDB) par son nom.
   Future<String?> collectionOverview(String query) async {
-    final search = await _get('/search/collection', {'query': query});
-    final results = search?['results'];
-    if (results is! List || results.isEmpty || results.first is! Map) return null;
-    final id = (results.first as Map)['id'];
-    if (id is! int) return null;
+    final id = await _collectionId(query);
+    if (id == null) return null;
     if (!_collectionOverview.containsKey(id)) await collectionParts(id);
     final ov = _collectionOverview[id];
     if (ov != null) return ov;

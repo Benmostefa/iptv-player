@@ -46,6 +46,12 @@ class StudioDef {
   final String? companyQuery; // films : recherche par nom
   final int? networkId; // séries : identifiant TMDB de la chaîne
 
+  /// Identifiant TMDB du studio (plus sûr que la recherche par nom).
+  final int? companyId;
+
+  /// Plateforme (films disponibles sur Netflix France, etc.).
+  final int? watchProvider;
+
   /// Couleur de fond de la tuile (couleur de la marque).
   final Color color;
 
@@ -57,9 +63,22 @@ class StudioDef {
     this.isTv = false,
     this.companyQuery,
     this.networkId,
+    this.companyId,
+    this.watchProvider,
     this.color = const Color(0xFF1A1A1A),
     this.tint = Colors.white,
   });
+}
+
+/// Personnage (Batman, Spider-Man...) : tous ses films, via le mot-clé TMDB.
+class CharacterDef {
+  final String name;
+  final String keyword;
+  final Color color;
+
+  /// Film dont l'affiche sert de photo dans le cercle.
+  final String photoFrom;
+  const CharacterDef(this.name, this.keyword, this.photoFrom, {this.color = const Color(0xFF263238)});
 }
 
 /// Palmarès d'une récompense.
@@ -92,7 +111,7 @@ class DiscoveryCatalog {
   DiscoveryCatalog._();
 
   static const movieSagas = <SagaDef>[
-    SagaDef('Star Wars', collectionQuery: 'Star Wars Collection', color: Color(0xFF111111), chronology: [
+    SagaDef('Star Wars', collectionQuery: 'Star Wars Collection', titles: ['Rogue One: A Star Wars Story', 'Solo: A Star Wars Story', 'The Mandalorian and Grogu'], color: Color(0xFF111111), chronology: [
       ('Star Wars: Episode I - The Phantom Menace', 1999),
       ('Star Wars: Episode II - Attack of the Clones', 2002),
       ('Star Wars: Episode III - Revenge of the Sith', 2005),
@@ -152,6 +171,56 @@ class DiscoveryCatalog {
       ('Spider-Man: Brand New Day', 2026),
     ]),
     SagaDef('Harry Potter', collectionQuery: 'Harry Potter Collection', color: Color(0xFF4A3B1F)),
+    SagaDef('DC Univers', color: Color(0xFF0476F2), description:
+        "L'univers DC au cinéma : Superman, Batman, Wonder Woman, Aquaman, Flash… "
+        "de Man of Steel (2013) à la nouvelle ère DC Studios.", titles: [
+      'Man of Steel',
+      'Batman v Superman: Dawn of Justice',
+      'Suicide Squad',
+      'Wonder Woman',
+      'Justice League',
+      'Aquaman',
+      'Shazam!',
+      'Birds of Prey',
+      'Wonder Woman 1984',
+      "Zack Snyder's Justice League",
+      'The Suicide Squad',
+      'Black Adam',
+      'Shazam! Fury of the Gods',
+      'The Flash',
+      'Blue Beetle',
+      'Aquaman and the Lost Kingdom',
+    ]),
+    SagaDef('Batman', color: Color(0xFF1B1B1B), titles: [
+      'Batman',
+      'Batman Returns',
+      'Batman Forever',
+      'Batman & Robin',
+      'Batman Begins',
+      'The Dark Knight',
+      'The Dark Knight Rises',
+      'The Lego Batman Movie',
+      'The Batman',
+      'Joker',
+      'Joker: Folie à Deux',
+    ]),
+    SagaDef('Superman', collectionQuery: 'Superman Collection', color: Color(0xFF0D47A1), titles: [
+      'Superman Returns',
+      'Man of Steel',
+    ]),
+    SagaDef('Spider-Man', collectionQuery: 'Spider-Man Collection', color: Color(0xFFB71C1C), titles: [
+      'The Amazing Spider-Man',
+      'The Amazing Spider-Man 2',
+      'Spider-Man: Homecoming',
+      'Spider-Man: Far From Home',
+      'Spider-Man: No Way Home',
+      'Spider-Man: Brand New Day',
+      'Spider-Man: Into the Spider-Verse',
+      'Spider-Man: Across the Spider-Verse',
+      'Venom',
+      'Venom: Let There Be Carnage',
+      'Venom: The Last Dance',
+    ]),
     SagaDef(
       'X-Men',
       collectionQuery: 'X-Men Collection',
@@ -206,11 +275,14 @@ class DiscoveryCatalog {
     SagaDef('Retour vers le futur', collectionQuery: 'Back to the Future Collection', color: Color(0xFFE65100)),
     SagaDef('Dune', collectionQuery: 'Dune Collection', color: Color(0xFF8D6E63)),
     SagaDef('Avatar', collectionQuery: 'Avatar Collection', color: Color(0xFF006064)),
-    SagaDef('Hunger Games', collectionQuery: 'The Hunger Games Collection', color: Color(0xFF4E342E)),
+    SagaDef('Hunger Games', collectionQuery: 'The Hunger Games Collection', color: Color(0xFF4E342E), titles: [
+      'The Hunger Games: The Ballad of Songbirds & Snakes',
+      'The Hunger Games: Sunrise on the Reaping',
+    ]),
     SagaDef('Twilight', collectionQuery: 'The Twilight Collection', color: Color(0xFF263238)),
     SagaDef('Transformers', collectionQuery: 'Transformers Collection', color: Color(0xFF424242)),
-    SagaDef('Rocky / Creed', collectionQuery: 'Rocky Collection', color: Color(0xFF8B0000)),
-    SagaDef('Alien', collectionQuery: 'Alien Collection', color: Color(0xFF1C1C1C)),
+    SagaDef('Rocky / Creed', collectionQuery: 'Rocky Collection', extraCollections: ['Creed Collection'], color: Color(0xFF8B0000)),
+    SagaDef('Alien', collectionQuery: 'Alien Collection', titles: ['Prometheus', 'Alien: Covenant', 'Alien: Romulus'], color: Color(0xFF1C1C1C)),
     SagaDef('Terminator', collectionQuery: 'The Terminator Collection', color: Color(0xFF263238)),
     SagaDef('Toy Story', collectionQuery: 'Toy Story Collection', color: Color(0xFF1565C0)),
     SagaDef('Shrek', collectionQuery: 'Shrek Collection', color: Color(0xFF558B2F)),
@@ -309,8 +381,32 @@ class DiscoveryCatalog {
     ]),
   ];
 
+  /// Personnages : un cercle par héros, un clic = tous ses films.
+  static const characters = <CharacterDef>[
+    CharacterDef('Batman', 'batman', 'The Batman', color: Color(0xFF212121)),
+    CharacterDef('Spider-Man', 'spider-man', 'Spider-Man: No Way Home', color: Color(0xFFC62828)),
+    CharacterDef('Superman', 'superman', 'Man of Steel', color: Color(0xFF1565C0)),
+    CharacterDef('Joker', 'joker', 'Joker', color: Color(0xFF6A1B9A)),
+    CharacterDef('Wonder Woman', 'wonder woman', 'Wonder Woman', color: Color(0xFFB8860B)),
+    CharacterDef('Iron Man', 'iron man', 'Iron Man', color: Color(0xFFB71C1C)),
+    CharacterDef('Captain America', 'captain america', 'Captain America: The Winter Soldier', color: Color(0xFF0D47A1)),
+    CharacterDef('Thor', 'thor', 'Thor: Ragnarok', color: Color(0xFF455A64)),
+    CharacterDef('Hulk', 'hulk', 'The Incredible Hulk', color: Color(0xFF2E7D32)),
+    CharacterDef('Wolverine', 'wolverine', 'Logan', color: Color(0xFFF9A825)),
+    CharacterDef('Deadpool', 'deadpool', 'Deadpool', color: Color(0xFF8E0000)),
+    CharacterDef('Venom', 'venom', 'Venom', color: Color(0xFF000000)),
+    CharacterDef('Harley Quinn', 'harley quinn', 'Birds of Prey', color: Color(0xFFAD1457)),
+    CharacterDef('Aquaman', 'aquaman', 'Aquaman', color: Color(0xFF00695C)),
+    CharacterDef('Flash', 'the flash', 'The Flash', color: Color(0xFFD84315)),
+    CharacterDef('Black Panther', 'black panther', 'Black Panther', color: Color(0xFF311B92)),
+    CharacterDef('James Bond', 'james bond', 'Skyfall', color: Color(0xFF263238)),
+    CharacterDef('Dark Vador', 'darth vader', 'Star Wars', color: Color(0xFF000000)),
+    CharacterDef('Godzilla', 'godzilla', 'Godzilla x Kong: The New Empire', color: Color(0xFF1B5E20)),
+    CharacterDef('Sherlock Holmes', 'sherlock holmes', 'Sherlock Holmes', color: Color(0xFF4E342E)),
+  ];
+
   static const movieStudios = <StudioDef>[
-    StudioDef('Studio Ghibli', companyQuery: 'Studio Ghibli', color: Color(0xFF2C6FB7)),
+    StudioDef('Studio Ghibli', companyQuery: 'Studio Ghibli', companyId: 10342, color: Color(0xFF2C6FB7)),
     StudioDef('Pixar', companyQuery: 'Pixar', color: Color(0xFF0F1A2B)),
     StudioDef('Disney', companyQuery: 'Walt Disney Pictures', color: Color(0xFF0B1F4D)),
     StudioDef('Marvel Studios', companyQuery: 'Marvel Studios', color: Color(0xFFEC1D24)),
@@ -327,7 +423,7 @@ class DiscoveryCatalog {
     StudioDef('Blumhouse', companyQuery: 'Blumhouse Productions', color: Color(0xFF000000)),
     StudioDef('Gaumont', companyQuery: 'Gaumont', color: Color(0xFFC8102E)),
     StudioDef('Pathé', companyQuery: 'Pathé', color: Color(0xFFFFCC00), tint: Colors.black),
-    StudioDef('Netflix', companyQuery: 'Netflix', color: Color(0xFF141414), tint: null),
+    StudioDef('Netflix', companyQuery: 'Netflix', watchProvider: 8, color: Color(0xFF141414), tint: null),
   ];
 
   static const seriesStudios = <StudioDef>[

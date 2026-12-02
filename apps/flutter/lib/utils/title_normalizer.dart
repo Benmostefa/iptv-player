@@ -96,6 +96,13 @@ class TitleNormalizer {
     r'[\(\[]([^\)\]]*?)\b((?:19|20)\d{2})\b([^\)\]]*)[\)\]]',
   );
 
+  static final _editionTag = RegExp(
+    r"\b(version (longue|courte|cin[ée]ma|restaur[ée]e|int[ée]grale)|extended( edition| cut)?|director'?s cut|"
+    r"final cut|remaster(ed|is[ée]e?)?|uncut|unrated|int[ée]grale|[ée]dition (sp[ée]ciale|collector)|"
+    r"theatrical( cut)?|imax( enhanced)?|anniversary edition)\b",
+    caseSensitive: false,
+  );
+
   static ParsedTitle parse(String raw) {
     final cached = _cache[raw];
     if (cached != null) return cached;
@@ -160,6 +167,9 @@ class TitleNormalizer {
       }
       break;
     }
+
+    // 2. Mentions d'édition : "Version longue", "Director's Cut", "Remastered"...
+    s = s.replaceAll(_editionTag, ' ');
 
     // 3. Année.
     String? year;

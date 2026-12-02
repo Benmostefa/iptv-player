@@ -156,6 +156,14 @@ class _HomeFeedState extends State<HomeFeed> {
           children: [for (final s in sagas) SagaTile(saga: s)],
         ),
 
+        if (!widget.isTv)
+          DiscoveryRow(
+            title: 'Personnages',
+            icon: Icons.face,
+            height: 150,
+            children: [for (final c in DiscoveryCatalog.characters) CharacterCircle(character: c)],
+          ),
+
         DiscoveryRow(
           title: widget.isTv ? 'Chaînes et plateformes' : 'Studios',
           icon: Icons.business,
@@ -1253,6 +1261,94 @@ class AwardTile extends StatelessWidget {
         badgeIcon: Icons.emoji_events,
         titleColor: const Color(0xFFE8C766),
         onTap: () => openAward(context, award),
+      ),
+    );
+  }
+}
+
+
+/// Cercle d'un personnage (photo + nom) : un clic = tous ses films.
+class CharacterCircle extends StatefulWidget {
+  final CharacterDef character;
+  const CharacterCircle({super.key, required this.character});
+
+  @override
+  State<CharacterCircle> createState() => _CharacterCircleState();
+}
+
+class _CharacterCircleState extends State<CharacterCircle> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.character;
+    return SizedBox(
+      width: 118,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DiscoveryGridScreen(
+                title: c.name,
+                subtitle: 'Tous les films du personnage',
+                future: DiscoveryService.character(c),
+                showMissing: true,
+              ),
+            ),
+          ),
+          child: Column(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                width: 100,
+                height: 100,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: [c.color, Color.lerp(c.color, Colors.white, 0.4)!],
+                  ),
+                  boxShadow: [
+                    if (_hover) BoxShadow(color: c.color.withValues(alpha: 0.8), blurRadius: 18),
+                  ],
+                ),
+                child: ClipOval(
+                  child: FutureBuilder<String?>(
+                    future: DiscoveryService.characterPhoto(c),
+                    builder: (context, snap) => snap.data == null
+                        ? ColoredBox(
+                            color: c.color,
+                            child: Center(
+                              child: Text(
+                                c.name.characters.first,
+                                style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w900, color: Colors.white),
+                              ),
+                            ),
+                          )
+                        : CachedNetworkImage(
+                            imageUrl: snap.data!,
+                            fit: BoxFit.cover,
+                            alignment: const Alignment(0, -0.6),
+                            memCacheWidth: 240,
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                c.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: _hover ? FontWeight.w800 : FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
