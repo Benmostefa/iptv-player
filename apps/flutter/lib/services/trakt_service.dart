@@ -148,7 +148,8 @@ class TraktService {
 
   static Future<void> _loadUser() async {
     final d = await _api('GET', '/users/settings');
-    final name = d is Map ? (d['user'] as Map?)?['username'] : null;
+    final user = d is Map ? d['user'] : null;
+    final name = user is Map ? user['username'] : null;
     if (name is String) await (await _prefs).setString(_kUser, name);
   }
 

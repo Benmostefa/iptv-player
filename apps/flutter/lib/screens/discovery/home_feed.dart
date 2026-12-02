@@ -117,7 +117,8 @@ class _HomeFeedState extends State<HomeFeed> {
     if (playlist == null) return const [];
     final db = getIt<AppDatabase>();
     final favs = await (db.select(db.favorites)
-          ..where((t) => t.playlistId.equals(playlist.id) & t.contentType.equals(ContentType.series.index)))
+          ..where((t) => t.playlistId.equals(playlist.id))
+          ..where((t) => t.contentType.equals(ContentType.series.index)))
         .get();
     final seen = <String>{};
     final shows = <ContentItem>[];
@@ -155,7 +156,8 @@ class _HomeFeedState extends State<HomeFeed> {
 
   static Future<String?> _seriesName(AppDatabase db, String playlistId, String seriesId) async {
     final row = await (db.select(db.seriesStreams)
-          ..where((t) => t.playlistId.equals(playlistId) & t.seriesId.equals(seriesId)))
+          ..where((t) => t.playlistId.equals(playlistId))
+          ..where((t) => t.seriesId.equals(seriesId)))
         .getSingleOrNull();
     return row?.name;
   }
