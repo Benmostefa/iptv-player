@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -174,6 +176,9 @@ class TmdbService {
   bool get isConfiguredSync =>
       _loaded && _apiKey != null && _apiKey!.trim().isNotEmpty;
 
+  /// Change quand la clé est ajoutée / modifiée (l'accueil se recharge).
+  static final ValueNotifier<int> keyRevision = ValueNotifier(0);
+
   Future<void> setApiKey(String? key) async {
     final prefs = await SharedPreferences.getInstance();
     final clean = key?.trim() ?? '';
@@ -183,6 +188,8 @@ class TmdbService {
       await prefs.setString(_prefKey, clean);
     }
     _apiKey = clean;
+    _loaded = true;
+    keyRevision.value++;
     _loaded = true;
     _detailsCache.clear();
   }

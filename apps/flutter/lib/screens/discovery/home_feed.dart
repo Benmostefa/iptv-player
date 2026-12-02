@@ -16,6 +16,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:another_iptv_player/data/saga_lore.dart';
 import 'package:another_iptv_player/screens/discovery/saga_universe_screen.dart';
 import 'package:another_iptv_player/screens/discovery/continue_watching_row.dart';
+import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/services/saga_theme_player.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -49,6 +50,17 @@ class _HomeFeedState extends State<HomeFeed> {
   void initState() {
     super.initState();
     _init();
+    TmdbService.keyRevision.addListener(_onKeyChanged);
+  }
+
+  void _onKeyChanged() {
+    if (mounted && _configured != true) _init();
+  }
+
+  @override
+  void dispose() {
+    TmdbService.keyRevision.removeListener(_onKeyChanged);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -225,15 +237,52 @@ class _TmdbHint extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.all(16),
-      child: ListTile(
-        leading: const Icon(Icons.movie_filter, size: 36),
-        title: const Text('Top 10, tendances, sagas et studios'),
-        subtitle: const Text('Ajoute ta clé TMDB gratuite pour activer tout l\'accueil.'),
-        trailing: FilledButton(
-          onPressed: () async {
-            if (await showTmdbKeyDialog(context)) onConfigured();
-          },
-          child: const Text('Ajouter'),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.movie_filter, size: 32),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text('Top 10, sagas, Oscars, studios…',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              "Tout l'accueil a besoin de ta clé TMDB. Le plus simple : reprends la sauvegarde "
+              "créée sur ton PC (Réglages → Créer une sauvegarde) : clé, favoris et reprise de lecture d'un coup.",
+              style: TextStyle(color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  icon: const Icon(Icons.restore),
+                  label: const Text('Reprendre la sauvegarde du PC'),
+                  onPressed: () async {
+                    final msg = await BackupService.import();
+                    if (msg != null && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                    }
+                    if (await TmdbService.instance.isConfigured) onConfigured();
+                  },
+                ),
+                OutlinedButton(
+                  onPressed: () async {
+                    if (await showTmdbKeyDialog(context)) onConfigured();
+                  },
+                  child: const Text('Saisir la clé'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

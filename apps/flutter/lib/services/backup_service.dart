@@ -33,12 +33,22 @@ class BackupService {
     final playlist = AppState.currentPlaylist;
     if (playlist == null) return 'Ouvre d\'abord ton abonnement.';
     final prefs = await SharedPreferences.getInstance();
-    final favorites = await (_db.select(_db.favorites)
-          ..where((t) => t.playlistId.equals(playlist.id)))
+    // Tous les abonnements (anciens compris) : tes favoris ne sont pas
+    // forcément rangés sous l'abonnement ouvert aujourd'hui.
+    final allFav = await _db.select(_db.favorites).get();
+    final favorites = <FavoritesData>[];
+    final seenFav = <String>{};
+    for (final f in allFav..sort((a, b) => (a.playlistId == playlist.id ? 0 : 1).compareTo(b.playlistId == playlist.id ? 0 : 1))) {
+      if (seenFav.add('${f.contentType}|${f.streamId}|${f.episodeId ?? ''}')) favorites.add(f);
+    }
+    final allHist = await (_db.select(_db.watchHistories)
+          ..orderBy([(t) => OrderingTerm.desc(t.lastWatched)]))
         .get();
-    final history = await (_db.select(_db.watchHistories)
-          ..where((t) => t.playlistId.equals(playlist.id)))
-        .get();
+    final history = <WatchHistoriesData>[];
+    final seenHist = <String>{};
+    for (final h in allHist) {
+      if (seenHist.add(h.streamId)) history.add(h);
+    }
     final data = {
       'app': 'iptv_player',
       'version': 1,
@@ -66,8 +76,7 @@ class BackupService {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       await File(path).writeAsBytes(bytes, flush: true);
     }
-    final liked = (data['prefs'] as Map)['favorite_lists_v1'] == null ? 0 : FavoriteLists.count;
-    return 'Sauvegarde enregistrée : ${favorites.length + liked} favoris, '
+    return 'Sauvegarde enregistrée : ${favorites.length} favoris, '
         '${history.length} films/épisodes en cours.';
   }
 
