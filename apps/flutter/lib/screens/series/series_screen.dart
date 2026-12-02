@@ -1,3 +1,6 @@
+import 'package:another_iptv_player/utils/image_utils.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'dart:ui' show ImageFilter;
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/services/tvmaze_service.dart';
@@ -115,6 +118,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
     _watchHistoryService = WatchHistoryService();
     _loadSeriesDetails();
     _checkFavoriteStatus();
+    _loadShowArt();
   }
 
   void _initializeRepository() {
@@ -252,134 +256,301 @@ class _SeriesScreenState extends State<SeriesScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: NestedScrollView(
-        headerSliverBuilder: (BuildContext context, bool innerBoxIsScrolled) {
-          return <Widget>[
-            SliverAppBar(
-              expandedHeight: 400.0,
-              floating: false,
-              pinned: false,
-              snap: false,
-              backgroundColor: Colors.transparent,
-              foregroundColor: Colors.white,
-              actions: const [KidsModeButton(onDarkBackground: true)],
-              flexibleSpace: FlexibleSpaceBar(
-                background: Stack(
-                  children: [
-                    Hero(
-                      tag: widget.contentItem.id,
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: double.infinity,
-                        child: KidsGuard(
-                          item: widget.contentItem,
-                          compact: false,
-                          child: _buildCoverImage(),
-                        ),
-                      ),
-                    ),
-                    Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.7, 1.0],
-                          colors: [
-                            Colors.black.withOpacity(0.1),
-                            Colors.black.withOpacity(0.3),
-                            Colors.black.withOpacity(0.8),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 20,
-                      left: 20,
-                      right: 20,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    seriesInfo?.name ?? widget.contentItem.name,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 24,
-                                      fontWeight: FontWeight.bold,
-                                      shadows: [
-                                        Shadow(
-                                          offset: Offset(0, 1),
-                                          blurRadius: 3,
-                                          color: Colors.black54,
-                                        ),
-                                      ],
-                                      decoration: TextDecoration.none,
-                                    ),
-                                  ),
-                                ),
-                                // Favori butonu
-                                IconButton(
-                                  onPressed: _toggleFavorite,
-                                  icon: Icon(
-                                    _isFavorite ? Icons.favorite : Icons.favorite_border,
-                                    color: _isFavorite ? Colors.red : Colors.white,
-                                    size: 28,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (seriesInfo?.genre != null ||
-                                widget.contentItem.seriesStream?.genre !=
-                                    null) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                seriesInfo?.genre ??
-                                    widget.contentItem.seriesStream?.genre ??
-                                    '',
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.9),
-                                  fontSize: 14,
-                                  shadows: const [
-                                    Shadow(
-                                      offset: Offset(0, 1),
-                                      blurRadius: 3,
-                                      color: Colors.black54,
-                                    ),
-                                  ],
-                                  decoration: TextDecoration.none,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+  // ---- Images HD et infos TMDB / Fanart.tv ----------------------------
+  TmdbItem? _show;
+  String? _hdBackdrop;
+  String? _logo;
+  bool _overviewOpen = false;
+
+  Future<void> _loadShowArt() async {
+    final p = TitleNormalizer.parse(widget.contentItem.name);
+    final show = await TmdbService.instance.searchItem(p.title, isTv: true, year: p.year);
+    if (!mounted || show == null) return;
+    setState(() => _show = show);
+    final results = await Future.wait([
+      TmdbService.instance.bestBackdrop(show.id, isTv: true, fallback: show.backdropUrl),
+      TmdbService.instance.titleLogo(show.id, isTv: true),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _hdBackdrop = results[0];
+      _logo = results[1];
+    });
+  }
+
+  String? get _providerBackdrop {
+    final api = seriesInfo?.backdropPath;
+    if (api != null && api.isNotEmpty) return api;
+    final list = widget.contentItem.seriesStream?.backdropPath;
+    if (list != null && list.isNotEmpty) return list.first;
+    return null;
+  }
+
+  String? get _posterUrl {
+    final c = seriesInfo?.cover ?? widget.contentItem.seriesStream?.cover;
+    if (c != null && c.isNotEmpty) return c;
+    return _show?.posterUrl ?? (widget.contentItem.imagePath.isNotEmpty ? widget.contentItem.imagePath : null);
+  }
+
+  /// Fond plein écran : Fanart.tv HD, sinon TMDB, sinon fournisseur.
+  Widget _buildHeroBackdrop() {
+    final url = _hdBackdrop ?? _show?.backdropUrl ?? _providerBackdrop;
+    final blurred = url == null;
+    final img = url ?? _posterUrl;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (img == null)
+          const ColoredBox(color: Colors.black)
+        else
+          KidsGuard(
+            item: widget.contentItem,
+            showEye: false,
+            child: blurred
+                ? ImageFiltered(
+                    imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: CachedNetworkImage(imageUrl: img, fit: BoxFit.cover),
+                  )
+                : AdaptiveBackdrop(url: img, verticalAlign: -0.4),
+          ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Color(0xF0000000), Color(0xB3000000), Color(0x22000000)],
+              stops: [0.0, 0.5, 1.0],
             ),
-          ];
-        },
-        body: Container(
+          ),
+        ),
+        DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Theme.of(context).scaffoldBackgroundColor.withOpacity(0.8),
+                Colors.black.withOpacity(0.25),
+                Colors.transparent,
+                Theme.of(context).scaffoldBackgroundColor.withOpacity(0.85),
                 Theme.of(context).scaffoldBackgroundColor,
               ],
+              stops: const [0.0, 0.3, 0.75, 1.0],
             ),
           ),
-          child: _buildBody(),
         ),
+      ],
+    );
+  }
+
+  Widget _buildHeroPoster(double height) {
+    final url = _posterUrl;
+    if (url == null) return const SizedBox.shrink();
+    return Container(
+      height: height,
+      width: height * 0.66,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.6), blurRadius: 24, offset: const Offset(0, 10))],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: KidsGuard(
+          item: widget.contentItem,
+          compact: false,
+          child: CachedNetworkImage(
+            imageUrl: url,
+            fit: BoxFit.cover,
+            errorWidget: (_, __, ___) => Container(
+              color: Colors.grey.shade900,
+              child: const Icon(Icons.tv, size: 50, color: Colors.grey),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Titre (logo HD si possible), infos, boutons, calendrier, résumé.
+  Widget _buildHeader(bool centered) {
+    final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final title = seriesInfo?.name ?? _show?.title ?? TitleNormalizer.parse(widget.contentItem.name).title;
+    final year = (seriesInfo?.releaseDate ?? '').length >= 4 ? seriesInfo!.releaseDate!.substring(0, 4) : _show?.year;
+    final genre = seriesInfo?.genre ?? widget.contentItem.seriesStream?.genre;
+    final nbSeasons = seasons.where((s) => episodes.any((e) => e.season == s.seasonNumber)).length;
+    final plot = (seriesInfo?.plot?.isNotEmpty == true)
+        ? seriesInfo!.plot!
+        : (widget.contentItem.seriesStream?.plot?.isNotEmpty == true)
+            ? widget.contentItem.seriesStream!.plot!
+            : _show?.overview;
+    final rating = providerRating(widget.contentItem);
+    final meta = <String>[
+      if (year != null) year,
+      if (nbSeasons > 0) '$nbSeasons saison${nbSeasons > 1 ? 's' : ''}',
+      if (genre != null && genre.isNotEmpty) genre,
+    ];
+    return Column(
+      crossAxisAlignment: align,
+      children: [
+        if (_logo != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 130, maxWidth: 520),
+            child: CachedNetworkImage(
+              imageUrl: _logo!,
+              fit: BoxFit.contain,
+              alignment: centered ? Alignment.center : Alignment.centerLeft,
+              errorWidget: (_, __, ___) => _titleText(title, centered),
+            ),
+          )
+        else
+          _titleText(title, centered),
+        const SizedBox(height: 14),
+        Wrap(
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 6,
+          children: [
+            if (rating != null)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.star_rounded, color: Colors.amber.shade500, size: 24),
+                const SizedBox(width: 4),
+                Text('${formatRating(rating)}/10',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+              ]),
+            for (final m in meta)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Text(m, style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Wrap(
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            if (_lastOpenedEpisode != null) _buildContinueWatchingButton(),
+            FavoriteListButtons(item: widget.contentItem),
+            TraktWatchlistButton(isTv: true, tmdbId: () async => _show?.id),
+            IconButton.filledTonal(
+              tooltip: 'Favori',
+              onPressed: _toggleFavorite,
+              icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border,
+                  color: _isFavorite ? Colors.redAccent : null),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _buildEpisodeCalendar(),
+        _buildVersionsSection(),
+        if (plot != null && plot.trim().isNotEmpty) ...[
+          const SizedBox(height: 4),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: Text(
+              plot.trim(),
+              textAlign: centered ? TextAlign.center : TextAlign.start,
+              maxLines: _overviewOpen ? null : 4,
+              overflow: _overviewOpen ? null : TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, height: 1.5, fontSize: 15.5),
+            ),
+          ),
+          if (plot.length > 260)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.white70, padding: EdgeInsets.zero),
+              onPressed: () => setState(() => _overviewOpen = !_overviewOpen),
+              child: Text(_overviewOpen ? 'Réduire' : 'Lire la suite'),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _titleText(String title, bool centered) => Text(
+        title,
+        textAlign: centered ? TextAlign.center : TextAlign.start,
+        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w900,
+          shadows: const [Shadow(blurRadius: 10, color: Colors.black54, offset: Offset(0, 2))],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: Container(
+          margin: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), shape: BoxShape.circle),
+          child: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ),
+        actions: const [KidsModeButton(onDarkBackground: true)],
+      ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _buildHeroBackdrop(),
+          LayoutBuilder(
+            builder: (context, c) {
+              final wide = c.maxWidth > 700;
+              final ultra = c.maxWidth > 2200;
+              final top = MediaQuery.of(context).padding.top + kToolbarHeight + 20;
+              return SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  top: wide ? top : top + 40,
+                  bottom: 60,
+                  left: ultra ? c.maxWidth * 0.06 : 16,
+                  right: 16,
+                ),
+                child: Align(
+                  alignment: ultra ? Alignment.topLeft : Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: ultra ? 1500 : 1100),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (wide)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildHeroPoster(c.maxWidth > 1400 ? 450 : 380),
+                              const SizedBox(width: 32),
+                              Expanded(child: _buildHeader(false)),
+                            ],
+                          )
+                        else
+                          Column(
+                            children: [
+                              _buildHeroPoster(260),
+                              const SizedBox(height: 20),
+                              _buildHeader(true),
+                            ],
+                          ),
+                        const SizedBox(height: 28),
+                        _buildBody(),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -420,55 +591,16 @@ class _SeriesScreenState extends State<SeriesScreen> {
       );
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildVersionsSection(),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                FavoriteListButtons(item: widget.contentItem),
-                TraktWatchlistButton(
-                  isTv: true,
-                  tmdbId: () async {
-                    final p = TitleNormalizer.parse(widget.contentItem.name);
-                    return (await TmdbService.instance.searchItem(p.title, isTv: true, year: p.year))?.id;
-                  },
-                ),
-              ],
-            ),
-          ),
-          // Rating Bölümü
-          _buildRatingSection(),
-          const SizedBox(height: 20),
-          _buildEpisodeCalendar(),
-
-          // Continue Watching button (only when we have last opened episode)
-          if (_lastOpenedEpisode != null) ...[
-            _buildContinueWatchingButton(),
-            const SizedBox(height: 20),
-          ],
-
-
-          // Sezonlar Bölümü
-          _buildSeasonsSection(),
-          const SizedBox(height: 24),
-
-          // Dizi Bilgileri
-          _buildSeriesDetails(),
-
-          const SizedBox(height: 24),
-          _buildSimilarSection(),
-
-          const SizedBox(height: 40),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSeasonsSection(),
+        const SizedBox(height: 24),
+        _buildSeriesDetails(),
+        const SizedBox(height: 24),
+        _buildSimilarSection(),
+        const SizedBox(height: 40),
+      ],
     );
   }
 
