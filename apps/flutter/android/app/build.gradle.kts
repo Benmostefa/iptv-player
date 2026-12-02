@@ -42,7 +42,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.ogos.anotheriptvplayer"
+        applicationId = "com.benmostefa.iptvplayer"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -54,6 +54,9 @@ android {
             // Sadece keystore dosyası varsa signing kullan
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
+            } else {
+                // Sans clé : signé avec la clé de test, pour pouvoir l'installer.
+                signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

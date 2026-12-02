@@ -15,6 +15,7 @@ import 'package:another_iptv_player/widgets/tmdb_key_dialog.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:another_iptv_player/data/saga_lore.dart';
 import 'package:another_iptv_player/screens/discovery/saga_universe_screen.dart';
+import 'package:another_iptv_player/screens/discovery/continue_watching_row.dart';
 import 'package:another_iptv_player/services/saga_theme_player.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -95,6 +96,7 @@ class _HomeFeedState extends State<HomeFeed> {
         else
           _TmdbHint(onConfigured: _init),
         const SizedBox(height: 16),
+        ContinueWatchingRow(isTv: widget.isTv),
 
         if (_configured!)
           _futureRow(
