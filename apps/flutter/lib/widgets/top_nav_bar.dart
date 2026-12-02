@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/utils/app_brand.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/models/playlist_model.dart';
 import 'package:another_iptv_player/screens/actor_search_screen.dart';
@@ -36,6 +37,7 @@ class TopNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.of(context).size.width < 900) return _compact(context);
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: Theme.of(context).scaffoldBackgroundColor,
@@ -48,7 +50,7 @@ class TopNavBar extends StatelessWidget {
             children: [
               const SizedBox(width: 24),
               Text(
-                'IPTV',
+                AppBrand.shortName,
                 style: TextStyle(
                   color: scheme.primary,
                   fontWeight: FontWeight.w900,
@@ -101,6 +103,94 @@ class TopNavBar extends StatelessWidget {
     );
   }
 
+  /// Version téléphone : logo + icônes sur une ligne, onglets en dessous.
+  Widget _compact(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      elevation: 2,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 52,
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  Text(
+                    AppBrand.shortName,
+                    style: TextStyle(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 22,
+                      letterSpacing: 2,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
+                  IconButton(
+                    tooltip: 'Rechercher',
+                    icon: const Icon(Icons.search),
+                    onPressed: onSearch,
+                  ),
+                  ProfileButton(playlist: playlist, onRenewed: onRenewed, compact: true),
+                  PopupMenuButton<String>(
+                    tooltip: 'Plus',
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (v) {
+                      switch (v) {
+                        case 'actor':
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const ActorSearchScreen()),
+                          );
+                        case 'settings':
+                          onSelect(4);
+                        case 'test':
+                          showConnectionTest(context);
+                        case 'refresh':
+                          onRefresh();
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'actor',
+                        child: ListTile(leading: Icon(Icons.person_search), title: Text('Recherche par acteur')),
+                      ),
+                      PopupMenuItem(
+                        value: 'settings',
+                        child: ListTile(leading: Icon(Icons.settings), title: Text('Réglages')),
+                      ),
+                      PopupMenuItem(
+                        value: 'test',
+                        child: ListTile(leading: Icon(Icons.network_check), title: Text('Test de connexion')),
+                      ),
+                      PopupMenuItem(
+                        value: 'refresh',
+                        child: ListTile(leading: Icon(Icons.refresh), title: Text('Actualiser')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                children: [for (final it in _items) _navItem(context, it.$1, it.$2)],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _navItem(BuildContext context, String label, int index) {
     final scheme = Theme.of(context).colorScheme;
     final selected = currentIndex == index;
@@ -142,7 +232,10 @@ class TopNavBar extends StatelessWidget {
 class ProfileButton extends StatefulWidget {
   final Playlist playlist;
   final void Function(Playlist updated) onRenewed;
-  const ProfileButton({super.key, required this.playlist, required this.onRenewed});
+
+  /// Téléphone : seulement l'avatar et les jours restants.
+  final bool compact;
+  const ProfileButton({super.key, required this.playlist, required this.onRenewed, this.compact = false});
 
   @override
   State<ProfileButton> createState() => _ProfileButtonState();
@@ -217,7 +310,7 @@ class _ProfileButtonState extends State<ProfileButton> {
           : _daysLeft! <= 7
               ? Colors.orange
               : Colors.green;
-      badge = '${_daysLeft!} j restants';
+      badge = widget.compact ? '${_daysLeft!} j' : '${_daysLeft!} j restants';
     }
     return Tooltip(
       message: 'Mon abonnement (nouveau code, appareils connectés)',
@@ -240,12 +333,12 @@ class _ProfileButtonState extends State<ProfileButton> {
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: widget.compact ? 6 : 10),
               Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (!widget.compact) Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                   Container(
                     margin: const EdgeInsets.only(top: 2),
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -260,7 +353,7 @@ class _ProfileButtonState extends State<ProfileButton> {
                   ),
                 ],
               ),
-              const Icon(Icons.arrow_drop_down),
+              if (!widget.compact) const Icon(Icons.arrow_drop_down),
             ],
           ),
         ),

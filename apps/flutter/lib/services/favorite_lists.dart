@@ -50,6 +50,17 @@ class FavoriteLists {
     }
   }
 
+  /// Nombre de films / séries rangés dans Seul ou En famille.
+  static int get count => _tags.values.where((v) => v.isNotEmpty).length;
+
+  /// Relit les listes (après le chargement d'une sauvegarde).
+  static Future<void> reload() async {
+    _loaded = false;
+    _tags.clear();
+    await load();
+    revision.value++;
+  }
+
   static Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(

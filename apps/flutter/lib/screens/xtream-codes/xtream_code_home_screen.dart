@@ -94,10 +94,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth >= _desktopBreakpoint) {
-          return _buildDesktopLayout(context, controller, constraints);
-        }
-        return _buildMobileLayout(context, controller);
+        // Barre du haut (Films, Séries, TV, Favoris) sur PC comme sur téléphone.
+        return _buildDesktopLayout(context, controller, constraints);
       },
     );
   }
@@ -208,10 +206,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     ContentType contentType,
     XtreamCodeHomeController controller,
   ) {
-    final wide = MediaQuery.of(context).size.width >= _desktopBreakpoint;
+    // Les boutons sont dans la barre du haut (PC et téléphone).
     return Scaffold(
-      // Grand écran : les boutons sont dans la barre du haut.
-      appBar: wide ? null : _buildAppBar(context, controller, contentType),
       body: contentType == ContentType.liveStream
           ? _buildCategoryList(categories, contentType)
           : ContentBrowser(

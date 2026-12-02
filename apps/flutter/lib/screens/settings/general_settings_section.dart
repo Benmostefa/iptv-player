@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/widgets/omdb_key_dialog.dart';
 import 'package:another_iptv_player/services/update_service.dart';
@@ -155,6 +156,50 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
             subtitle: const Text('Internet, serveur du fournisseur, abonnement et vitesse'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showConnectionTest(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.backup_outlined),
+                    SizedBox(width: 12),
+                    Expanded(
+                      child: Text('Sauvegarde : favoris et reprise de lecture',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Enregistre tes favoris (Seul / En famille) et où tu en es dans tes films '
+                  'dans un fichier, puis recharge-le sur ton téléphone, ton PC ou après une réinstallation.',
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      icon: const Icon(Icons.save_alt),
+                      label: const Text('Créer une sauvegarde'),
+                      onPressed: () => _runBackup(context, BackupService.export),
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.restore),
+                      label: const Text('Charger une sauvegarde'),
+                      onPressed: () => _runBackup(context, BackupService.import),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -559,3 +604,16 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
     return updatedItems;
   }
 }
+
+Future<void> _runBackup(BuildContext context, Future<String?> Function() action) async {
+  String? msg;
+  try {
+    msg = await action();
+  } catch (e) {
+    msg = 'Erreur : $e';
+  }
+  if (msg != null && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+}
+
