@@ -6,6 +6,8 @@ import 'package:another_iptv_player/database/database.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/favorite_lists.dart';
 import 'package:another_iptv_player/services/service_locator.dart';
+import 'package:another_iptv_player/services/tmdb_service.dart';
+import 'package:another_iptv_player/services/omdb_service.dart';
 import 'package:drift/drift.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,7 +22,6 @@ class BackupService {
     'favorite_lists_v1',
     'tmdb_api_key',
     'omdb_api_key',
-    'kids_mode_enabled',
     'tmdb_ratings_v1',
   ];
 
@@ -110,10 +111,14 @@ class BackupService {
         final mine = json.decode(prefs.getString(k) ?? '{}') as Map<String, dynamic>;
         mine.addAll(json.decode(v) as Map<String, dynamic>);
         await prefs.setString(k, json.encode(mine));
-      } else if ((k == 'tmdb_api_key' || k == 'omdb_api_key') && v is String) {
-        if ((prefs.getString(k) ?? '').isEmpty) await prefs.setString(k, v);
-      } else if (k == 'kids_mode_enabled' && v is bool) {
-        await prefs.setBool(k, v);
+      } else if (k == 'tmdb_api_key' && v is String) {
+        if ((await TmdbService.instance.getApiKey()) == null) {
+          await TmdbService.instance.setApiKey(v);
+        }
+      } else if (k == 'omdb_api_key' && v is String) {
+        if ((await OmdbService.instance.getApiKey()) == null) {
+          await OmdbService.instance.setApiKey(v);
+        }
       }
     }
 

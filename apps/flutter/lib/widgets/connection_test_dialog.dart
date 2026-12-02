@@ -42,6 +42,7 @@ class _ConnectionTestDialogState extends State<_ConnectionTestDialog> {
         _Step('Ton abonnement', Icons.verified_user),
         _Step('Vitesse internet', Icons.speed),
         _Step('Vitesse depuis le fournisseur (chaîne TV)', Icons.live_tv),
+        _Step('Affiches des films', Icons.image),
       ];
 
   @override
@@ -79,6 +80,8 @@ class _ConnectionTestDialogState extends State<_ConnectionTestDialog> {
       _set(4, _State.error, 'Le serveur du fournisseur ne répond pas.');
     }
 
+    await _step(5, _testImages);
+
     if (!mounted) return;
     setState(() {
       _running = false;
@@ -108,6 +111,47 @@ class _ConnectionTestDialogState extends State<_ConnectionTestDialog> {
   }
 
   // ---- Tests -----------------------------------------------------------
+
+  /// Télécharge quelques affiches du catalogue et dit d'où vient le blocage.
+  Future<(_State, String)> _testImages() async {
+    final playlist = AppState.currentPlaylist;
+    if (playlist == null) return (_State.warning, 'Aucun abonnement ouvert.');
+    final db = getIt<AppDatabase>();
+    final rows = await (db.select(db.vodStreams)
+          ..where((t) => t.playlistId.equals(playlist.id))
+          ..limit(60))
+        .get();
+    final urls = rows.map((r) => r.streamIcon.trim()).where((u) => u.startsWith('http')).toList();
+    if (urls.isEmpty) {
+      return (_State.warning, 'Ton fournisseur ne donne pas d\'affiches pour ces films.');
+    }
+    final hosts = <String, (int ok, int fail, String why)>{};
+    for (final u in urls.take(6)) {
+      final host = Uri.tryParse(u)?.host ?? '?';
+      final prev = hosts[host] ?? (0, 0, '');
+      try {
+        final res = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 8));
+        final isImage = (res.headers['content-type'] ?? '').startsWith('image') || res.bodyBytes.length > 2000;
+        hosts[host] = res.statusCode == 200 && isImage
+            ? (prev.$1 + 1, prev.$2, prev.$3)
+            : (prev.$1, prev.$2 + 1, 'réponse ${res.statusCode}');
+      } on TimeoutException {
+        hosts[host] = (prev.$1, prev.$2 + 1, 'pas de réponse');
+      } catch (e) {
+        hosts[host] = (prev.$1, prev.$2 + 1, 'bloqué');
+      }
+    }
+    final bad = hosts.entries.where((e) => e.value.$1 == 0).toList();
+    final detail = hosts.entries
+        .map((e) => '${e.key} : ${e.value.$1} OK / ${e.value.$2} échec${e.value.$3.isEmpty ? '' : ' (${e.value.$3})'}')
+        .join('\n');
+    if (bad.isEmpty) return (_State.ok, 'Les affiches se téléchargent.\n$detail');
+    return (
+      _State.error,
+      'Affiches bloquées.\n$detail\nSi tu es sur les données mobiles, essaie en Wi-Fi '
+          '(ou l\'inverse) : certains opérateurs bloquent ces sites.'
+    );
+  }
 
   Future<(_State, String)> _testInternet() async {
     final sw = Stopwatch()..start();

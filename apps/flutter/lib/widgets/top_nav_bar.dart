@@ -31,7 +31,7 @@ class TopNavBar extends StatelessWidget {
   static const _items = <(String, int)>[
     ('Films', 2),
     ('Séries', 3),
-    ('TV en direct', 1),
+    ('TV', 1),
     ('Mes favoris', 0),
   ];
 

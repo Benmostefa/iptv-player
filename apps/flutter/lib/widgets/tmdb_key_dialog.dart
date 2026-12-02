@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -37,6 +38,23 @@ class _TmdbKeyDialogState extends State<_TmdbKeyDialog> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Récupère la clé depuis le fichier de sauvegarde créé sur le PC
+  /// (avec les favoris et la reprise de lecture).
+  Future<void> _fromBackup() async {
+    final msg = await BackupService.import();
+    if (!mounted) return;
+    final key = await TmdbService.instance.getApiKey();
+    if (!mounted) return;
+    if (key != null) {
+      if (msg != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+      Navigator.of(context).pop(true);
+    } else if (msg != null) {
+      setState(() => _error = 'Pas de clé TMDB dans cette sauvegarde. $msg');
+    }
   }
 
   Future<void> _save() async {
@@ -100,6 +118,11 @@ class _TmdbKeyDialogState extends State<_TmdbKeyDialog> {
         ),
       ),
       actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.restore),
+          label: const Text('Reprendre du PC (sauvegarde)'),
+          onPressed: _checking ? null : _fromBackup,
+        ),
         TextButton(
           onPressed: _checking ? null : () => Navigator.of(context).pop(false),
           child: const Text('Annuler'),

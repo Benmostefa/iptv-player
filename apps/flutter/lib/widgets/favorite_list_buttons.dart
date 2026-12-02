@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/favorite_lists.dart';
 import 'package:flutter/material.dart';
@@ -87,6 +88,31 @@ class _HoverFavoriteOverlayState extends State<HoverFavoriteOverlay> {
   bool _hover = false;
   Set<FavoriteList>? _lists;
 
+  /// Téléphone / tablette : pas de souris, le cœur est toujours visible.
+  static bool get _touch =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_touch) {
+      _refresh();
+      FavoriteLists.revision.addListener(_refresh);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_touch) FavoriteLists.revision.removeListener(_refresh);
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final l = await FavoriteLists.currentLists(widget.item);
+    if (mounted) setState(() => _lists = l);
+  }
+
   Future<void> _onEnter() async {
     setState(() => _hover = true);
     final l = await FavoriteLists.currentLists(widget.item);
@@ -132,7 +158,7 @@ class _HoverFavoriteOverlayState extends State<HoverFavoriteOverlay> {
         fit: StackFit.passthrough,
         children: [
           widget.child,
-          if (_hover)
+          if (_hover || _touch)
             Positioned(
               right: 6,
               bottom: 34,
