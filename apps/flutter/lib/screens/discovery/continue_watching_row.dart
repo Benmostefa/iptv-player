@@ -64,7 +64,7 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
         if (h.contentType != type) continue;
         if ((h.totalDuration?.inSeconds ?? 0) < 120) continue;
         final p = _progress(h);
-        if (p < 0.01 || p > 0.95) continue; // pas commencé ou déjà fini
+        if (p < 0.01 || p > 0.90) continue; // pas commencé, ou fini (générique)
         // Une seule carte par série : le dernier épisode regardé.
         if (h.seriesId != null && !seenSeries.add(h.seriesId!)) continue;
         list.add(h);
@@ -77,6 +77,19 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
   Future<void> _remove(WatchHistory h) async {
     await _service.deleteWatchHistory(h.playlistId, h.streamId);
     _load();
+  }
+
+  /// « Déjà vu » : on le garde dans l'historique, mais comme terminé.
+  Future<void> _markWatched(WatchHistory h) async {
+    h.watchDuration = h.totalDuration;
+    h.lastWatched = DateTime.now();
+    await _service.saveWatchHistory(h);
+    _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('« ${h.title} » marqué comme vu.')),
+      );
+    }
   }
 
   @override
@@ -99,6 +112,7 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
               WatchHistoryController().playContent(context, h);
             },
             onRemove: () => _remove(h),
+            onWatched: () => _markWatched(h),
           ),
       ],
     );
@@ -111,12 +125,14 @@ class _ResumeCard extends StatefulWidget {
   final double progress;
   final VoidCallback onTap;
   final VoidCallback onRemove;
+  final VoidCallback onWatched;
   const _ResumeCard({
     required this.history,
     required this.width,
     required this.progress,
     required this.onTap,
     required this.onRemove,
+    required this.onWatched,
   });
 
   @override
@@ -125,6 +141,10 @@ class _ResumeCard extends StatefulWidget {
 
 class _ResumeCardState extends State<_ResumeCard> {
   bool _hover = false;
+
+  static bool get _touch =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   String _remaining() {
     final h = widget.history;
@@ -191,15 +211,35 @@ class _ResumeCardState extends State<_ResumeCard> {
                           ),
                         ),
                       ),
-                      if (_hover)
+                      // Menu : déjà vu / retirer (toujours visible au doigt).
+                      if (_hover || _touch)
                         Positioned(
-                          top: 4,
-                          right: 4,
-                          child: IconButton(
-                            tooltip: 'Retirer de la liste',
-                            style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                            icon: const Icon(Icons.close, size: 18, color: Colors.white),
-                            onPressed: widget.onRemove,
+                          top: 2,
+                          right: 2,
+                          child: PopupMenuButton<String>(
+                            tooltip: 'Options',
+                            icon: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                              child: const Icon(Icons.more_vert, size: 18, color: Colors.white),
+                            ),
+                            onSelected: (v) => v == 'seen' ? widget.onWatched() : widget.onRemove(),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'seen',
+                                child: ListTile(
+                                  leading: Icon(Icons.check_circle_outline),
+                                  title: Text('Déjà vu (terminé)'),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'remove',
+                                child: ListTile(
+                                  leading: Icon(Icons.close),
+                                  title: Text('Retirer de la liste'),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       Positioned(
