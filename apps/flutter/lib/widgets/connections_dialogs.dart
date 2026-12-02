@@ -162,8 +162,8 @@ class _TraktDialogState extends State<_TraktDialog> {
   }
 
   Future<void> _connect() async {
-    if (_id.text.trim().isEmpty || _secret.text.trim().isEmpty) {
-      setState(() => _message = 'Colle d\'abord le Client ID et le Client Secret.');
+    if (_id.text.trim().isEmpty) {
+      setState(() => _message = 'Colle d\'abord le Client ID.');
       return;
     }
     setState(() {
@@ -234,7 +234,7 @@ class _TraktDialogState extends State<_TraktDialog> {
                   '• Accueil : « Ma liste Trakt » et « Recommandé pour toi ».',
                 ),
               ] else if (_code != null) ...[
-                const Text('Sur la page qui vient de s\'ouvrir (trakt.tv/activate), saisis ce code :'),
+                const Text('Sur la page qui vient de s\'ouvrir, saisis ce code :'),
                 const SizedBox(height: 12),
                 Center(
                   child: SelectableText(
@@ -268,16 +268,13 @@ class _TraktDialogState extends State<_TraktDialog> {
                   'Trakt garde ce que tu regardes et où tu en es, et le partage entre ton PC et ton téléphone. '
                   'Il propose aussi des recommandations selon tes goûts.\n\n'
                   '1. Crée un compte gratuit sur trakt.tv\n'
-                  '2. Crée une « application » (bouton ci-dessous) :\n'
-                  '    • Name : IPTV Player\n'
-                  '    • Redirect uri : urn:ietf:wg:oauth:2.0:oob\n'
-                  '    • puis « Save App »\n'
-                  '3. Copie le Client ID et le Client Secret ici, puis « Connecter »',
+                  '2. Crée une « application » sur developer.trakt.tv (bouton ci-dessous)\n'
+                  '3. Copie son Client ID ici, puis « Connecter »',
                 ),
                 TextButton.icon(
                   icon: const Icon(Icons.open_in_new),
                   label: const Text('Créer l\'application sur trakt.tv'),
-                  onPressed: () => _open('https://trakt.tv/oauth/applications/new'),
+                  onPressed: () => _open('https://developer.trakt.tv/apps'),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -287,7 +284,11 @@ class _TraktDialogState extends State<_TraktDialog> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _secret,
-                  decoration: const InputDecoration(labelText: 'Client Secret', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(
+                    labelText: 'Client Secret (facultatif)',
+                    helperText: 'Laisse vide si Trakt n\'en affiche pas',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ],
               if (_message != null) ...[

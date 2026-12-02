@@ -39,6 +39,9 @@ class TraktService {
   TraktService._();
 
   static const _base = 'https://api.trakt.tv';
+
+  /// Connexion (codes, jetons) : nouveau serveur d'authentification Trakt.
+  static const _auth = 'https://auth.trakt.tv';
   static const _kClientId = 'trakt_client_id';
   static const _kClientSecret = 'trakt_client_secret';
   static const _kAccess = 'trakt_access_token';
@@ -65,7 +68,11 @@ class TraktService {
   static Future<void> setCredentials(String id, String secret) async {
     final p = await _prefs;
     await p.setString(_kClientId, id.trim());
-    await p.setString(_kClientSecret, secret.trim());
+    if (secret.trim().isEmpty) {
+      await p.remove(_kClientSecret);
+    } else {
+      await p.setString(_kClientSecret, secret.trim());
+    }
   }
 
   static Future<bool> get isConnected async => (await _prefs).getString(_kAccess) != null;
@@ -88,7 +95,7 @@ class TraktService {
     try {
       final res = await _client
           .post(
-            Uri.parse('$_base/oauth/device/code'),
+            Uri.parse('$_auth/oauth/device/code'),
             headers: {'Content-Type': 'application/json'},
             body: json.encode({'client_id': id}),
           )
@@ -110,7 +117,7 @@ class TraktService {
   /// Attend que l'utilisateur ait saisi le code. true = connecté.
   static Future<bool> waitForLogin(TraktDeviceCode code, {bool Function()? cancelled}) async {
     final (id, secret) = await credentials();
-    if (id == null || secret == null) return false;
+    if (id == null || id.isEmpty) return false;
     final end = DateTime.now().add(Duration(seconds: code.expiresIn));
     var interval = code.interval;
     while (DateTime.now().isBefore(end)) {
@@ -119,9 +126,14 @@ class TraktService {
       try {
         final res = await _client
             .post(
-              Uri.parse('$_base/oauth/device/token'),
+              Uri.parse('$_auth/oauth/device/token'),
               headers: {'Content-Type': 'application/json'},
-              body: json.encode({'code': code.deviceCode, 'client_id': id, 'client_secret': secret}),
+              body: json.encode({
+                'code': code.deviceCode,
+                'client_id': id,
+                // Les nouvelles applis Trakt n'ont plus de « secret ».
+                if (secret != null && secret.isNotEmpty) 'client_secret': secret,
+              }),
             )
             .timeout(const Duration(seconds: 15));
         if (res.statusCode == 200) {
@@ -144,7 +156,7 @@ class TraktService {
     await p.setString(_kAccess, d['access_token'] as String);
     if (d['refresh_token'] is String) await p.setString(_kRefresh, d['refresh_token'] as String);
     final created = (d['created_at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final expires = (d['expires_in'] as num?)?.toInt() ?? 7776000;
+    final expires = (d['expires_in'] as num?)?.toInt() ?? 604800; // 7 jours
     await p.setInt(_kExpires, created + expires);
   }
 
@@ -160,19 +172,19 @@ class TraktService {
     final access = p.getString(_kAccess);
     if (access == null) return null;
     final exp = p.getInt(_kExpires) ?? 0;
-    if (DateTime.now().millisecondsSinceEpoch ~/ 1000 < exp - 86400) return access;
+    if (DateTime.now().millisecondsSinceEpoch ~/ 1000 < exp - 3600) return access;
     // Jeton bientôt expiré : on le renouvelle.
     final (id, secret) = await credentials();
     final refresh = p.getString(_kRefresh);
-    if (id == null || secret == null || refresh == null) return access;
+    if (id == null || refresh == null) return access;
     try {
       final res = await _client.post(
-        Uri.parse('$_base/oauth/token'),
+        Uri.parse('$_auth/oauth/token'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({
           'refresh_token': refresh,
           'client_id': id,
-          'client_secret': secret,
+          if (secret != null && secret.isNotEmpty) 'client_secret': secret,
           'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob',
           'grant_type': 'refresh_token',
         }),
