@@ -75,7 +75,11 @@ class DiscoveryService {
     final titles = [t.title, if (t.originalTitle != null) t.originalTitle!];
     ContentItem? item;
     if (t.isTv) {
-      final found = await CatalogIndex.findSeries(titles);
+      final all = await CatalogIndex.findSeries(titles);
+      final found = <ContentItem>[];
+      for (final it in all) {
+        if (await _posterCheck(it, t) != false) found.add(it);
+      }
       if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
     } else {
       final candidates = await CatalogIndex.movieCandidates(
@@ -85,6 +89,14 @@ class DiscoveryService {
       );
       final found = <ContentItem>[];
       for (final c in candidates) {
+        // La couverture du fournisseur vient de TMDB : on vérifie qu'elle
+        // appartient bien à CE film (sinon : mauvais film, fausse couverture).
+        final pc = await _posterCheck(c.$1, t);
+        if (pc == false) continue;
+        if (pc == true) {
+          found.add(c.$1);
+          continue;
+        }
         // Nom avec la bonne année : sûr. Sans année : petite vérification
         // (évite de confondre deux films du même titre, ex. "L'Odyssée").
         if (c.$2 != null || await _sameMovie(c.$1, t, c.$3)) found.add(c.$1);
@@ -189,6 +201,26 @@ class DiscoveryService {
   }
 
   /// Le film de l'abonnement (nom sans année) est-il bien ce film TMDB ?
+  static final _tmdbFile = RegExp(r'/t/p/[^/]+/([A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))', caseSensitive: false);
+
+  /// true : la couverture du fournisseur est une image de ce film.
+  /// false : c'est l'image d'un AUTRE film → mauvaise association.
+  /// null : on ne peut pas savoir (couverture hébergée ailleurs).
+  static Future<bool?> _posterCheck(ContentItem item, TmdbItem t) async {
+    final m = _tmdbFile.firstMatch(item.imagePath);
+    if (m == null) return null;
+    final file = m.group(1)!;
+    final poster = t.posterUrl;
+    if (poster != null && poster.endsWith('/$file')) return true;
+    try {
+      final files = await _tmdb.posterFiles(t.id, isTv: t.isTv);
+      if (files.isEmpty) return null;
+      return files.contains(file);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<bool> _sameMovie(ContentItem item, TmdbItem t, double score) async {
     final key = '${item.id}|${t.id}';
     final cached = _verified[key];
@@ -252,8 +284,21 @@ class DiscoveryService {
     return _verified[key] = result;
   }
 
+  /// Listes de l'accueil : sans les films / séries en arabe (à ta demande).
   static Future<List<DiscoveryEntry>> _available(Future<List<TmdbItem>> f) async =>
-      match(await f);
+      match((await f).where((t) => t.originalLanguage != 'ar').toList());
+
+  /// « Dans le même style » pour la page d'un film ou d'une série.
+  static Future<List<DiscoveryEntry>> similar(int tmdbId, {required bool isTv}) =>
+      _available(_tmdb.recommendations(tmdbId, isTv: isTv));
+
+  /// Pareil, à partir du nom (page série : pas d'identifiant TMDB).
+  static Future<List<DiscoveryEntry>> similarByTitle(String title, {required bool isTv, String? year}) async {
+    final t = await _tmdb.searchItem(title, isTv: isTv, year: year);
+    if (t == null) return const [];
+    final list = await similar(t.id, isTv: isTv);
+    return list.where((e) => e.tmdb.id != t.id).toList();
+  }
 
   // ---- Accueil -------------------------------------------------------
 
@@ -275,7 +320,11 @@ class DiscoveryService {
   /// Tous les films d'un personnage (Batman, Spider-Man...).
   static Future<List<DiscoveryEntry>> character(CharacterDef c) async {
     final id = await _tmdb.keywordId(c.keyword);
-    if (id == null) return [];
+    final fromTitles = (await pool(c.titles, 6, (String t) => _searchTitle(t, false))).whereType<TmdbItem>().toList();
+    if (id == null) {
+      fromTitles.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
+      return match(fromTitles, keepMissing: true);
+    }
     final list = await _tmdb.fetchList(
       '/discover/movie',
       params: {
@@ -288,6 +337,10 @@ class DiscoveryService {
       pages: 4,
       isTv: false,
     );
+    for (final t in fromTitles) {
+      if (!list.any((x) => x.id == t.id)) list.add(t);
+    }
+    list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     return match(list, keepMissing: true);
   }
 
@@ -566,7 +619,7 @@ class DiscoveryService {
       );
     }
     if (saga.titles.isNotEmpty) {
-      final t = await _tmdb.searchItem(saga.titles.first, isTv: saga.isTv);
+      final t = await _searchTitle(saga.titles.first, saga.isTv);
       if (t == null) return (backdrop: null, logo: null);
       return (backdrop: t.backdropUrl, logo: await _tmdb.titleLogo(t.id, isTv: saga.isTv));
     }

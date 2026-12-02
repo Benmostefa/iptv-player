@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/services/discovery_service.dart';
+import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
 import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
 import 'package:another_iptv_player/services/catalog_index.dart';
@@ -443,9 +445,46 @@ class _SeriesScreenState extends State<SeriesScreen> {
           // Dizi Bilgileri
           _buildSeriesDetails(),
 
+          const SizedBox(height: 24),
+          _buildSimilarSection(),
+
           const SizedBox(height: 40),
         ],
       ),
+    );
+  }
+
+  Future<List<DiscoveryEntry>>? _similarFuture;
+
+  /// « Dans le même style » : séries proches, présentes dans l'abonnement.
+  Widget _buildSimilarSection() {
+    final parsed = TitleNormalizer.parse(widget.contentItem.name);
+    _similarFuture ??= DiscoveryService.similarByTitle(parsed.title, isTv: true, year: parsed.year);
+    return FutureBuilder<List<DiscoveryEntry>>(
+      future: _similarFuture,
+      builder: (context, snap) {
+        final entries = snap.data ?? const <DiscoveryEntry>[];
+        if (entries.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Dans le même style',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 250,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) => InfoPosterTile(entry: entries[i], width: 130),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 

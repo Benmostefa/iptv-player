@@ -280,6 +280,10 @@ class _ContentBrowserState extends State<ContentBrowser> {
           isTv: _isTv,
           providerNew: _loading ? Future.value(const <ContentItem>[]) : _itemsFor(_new),
           onOpenFilter: _select,
+          providerCategories: [
+            for (final c in widget.categories)
+              (c.category.categoryId, c.category.categoryName, c.contentItems.length),
+          ],
         );
       case _sagas:
         return SagasPage(isTv: _isTv);

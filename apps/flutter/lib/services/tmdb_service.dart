@@ -711,6 +711,41 @@ class TmdbService {
     return await pick('en-US') ?? await pick(language);
   }
 
+  /// Noms de fichier de toutes les affiches (et images) d'un film/série.
+  /// Sert à vérifier que la couverture du fournisseur est bien ce film.
+  final Map<String, Future<Set<String>>> _posterFiles = {};
+  Future<Set<String>> posterFiles(int id, {required bool isTv}) =>
+      _posterFiles['${isTv ? 'tv' : 'movie'}$id'] ??= () async {
+        // Sans filtre de langue (toutes les affiches), plus les principales
+        // langues au cas où : une affiche russe ou hébraïque compte aussi.
+        final results = await Future.wait([
+          _get('/${isTv ? 'tv' : 'movie'}/$id/images', const {}),
+          _get('/${isTv ? 'tv' : 'movie'}/$id/images', {
+            'include_image_language': 'fr,en,null,ja,es,it,de,ar,ko,pt,ru,he,tr,pl,zh,hi,th,xx',
+          }),
+        ]);
+        final out = <String>{};
+        for (final data in results) {
+          for (final k in ['posters', 'backdrops', 'logos']) {
+            final l = data?[k];
+            if (l is! List) continue;
+            for (final img in l) {
+              final f = img is Map ? img['file_path'] : null;
+              if (f is String) out.add(f.replaceFirst('/', ''));
+            }
+          }
+        }
+        return out;
+      }();
+
+  /// Films / séries « dans le même style » (recommandations TMDB).
+  Future<List<TmdbItem>> recommendations(int id, {required bool isTv}) async {
+    final rec = await fetchList('/${isTv ? 'tv' : 'movie'}/$id/recommendations', pages: 2, isTv: isTv);
+    if (rec.length >= 8) return rec;
+    final sim = await fetchList('/${isTv ? 'tv' : 'movie'}/$id/similar', pages: 1, isTv: isTv);
+    return [...rec, ...sim.where((t) => !rec.any((r) => r.id == t.id))];
+  }
+
   /// Identifiant d'un mot-clé TMDB (ex. "batman", "spider-man").
   Future<int?> keywordId(String name) async {
     final data = await _get('/search/keyword', {'query': name});

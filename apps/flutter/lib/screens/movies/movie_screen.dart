@@ -589,6 +589,10 @@ class _MovieScreenState extends State<MovieScreen> {
           _buildSagaSection(context),
           const SizedBox(height: 24),
         ],
+        if (_tmdb != null) ...[
+          _buildSimilarSection(context),
+          const SizedBox(height: 24),
+        ],
         if (_buildExtraDetails(context) != null) ...[
           _buildExtraDetails(context)!,
           const SizedBox(height: 24),
@@ -641,6 +645,10 @@ class _MovieScreenState extends State<MovieScreen> {
               ],
               if (_tmdb?.collectionId != null) ...[
                 _buildSagaSection(context),
+                const SizedBox(height: 24),
+              ],
+              if (_tmdb != null) ...[
+                _buildSimilarSection(context),
                 const SizedBox(height: 24),
               ],
               if (_buildExtraDetails(context) != null) ...[
@@ -1055,6 +1063,41 @@ class _MovieScreenState extends State<MovieScreen> {
   }
 
   Future<List<DiscoveryEntry>>? _sagaFuture;
+  Future<List<DiscoveryEntry>>? _similarFuture;
+
+  /// « Dans le même style » : films proches, présents dans l'abonnement.
+  Widget _buildSimilarSection(BuildContext context) {
+    _similarFuture ??= DiscoveryService.similar(_tmdb!.id, isTv: false);
+    return FutureBuilder<List<DiscoveryEntry>>(
+      future: _similarFuture,
+      builder: (context, snap) {
+        final entries = snap.data ?? const <DiscoveryEntry>[];
+        if (entries.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Dans le même style',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white70,
+                  ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 250,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) => InfoPosterTile(entry: entries[i], width: 130),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   /// "Dans la même saga" : les autres films de la collection.
   Widget _buildSagaSection(BuildContext context) {

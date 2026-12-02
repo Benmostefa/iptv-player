@@ -78,7 +78,11 @@ class CharacterDef {
 
   /// Film dont l'affiche sert de photo dans le cercle.
   final String photoFrom;
-  const CharacterDef(this.name, this.keyword, this.photoFrom, {this.color = const Color(0xFF263238)});
+
+  /// Films sûrs du personnage ("Titre|année"), ajoutés à la recherche.
+  final List<String> titles;
+  const CharacterDef(this.name, this.keyword, this.photoFrom,
+      {this.color = const Color(0xFF263238), this.titles = const []});
 }
 
 /// Palmarès d'une récompense.
@@ -174,52 +178,23 @@ class DiscoveryCatalog {
     SagaDef('DC Univers', color: Color(0xFF0476F2), description:
         "L'univers DC au cinéma : Superman, Batman, Wonder Woman, Aquaman, Flash… "
         "de Man of Steel (2013) à la nouvelle ère DC Studios.", titles: [
-      'Man of Steel',
-      'Batman v Superman: Dawn of Justice',
-      'Suicide Squad',
-      'Wonder Woman',
-      'Justice League',
-      'Aquaman',
-      'Shazam!',
-      'Birds of Prey',
-      'Wonder Woman 1984',
-      "Zack Snyder's Justice League",
-      'The Suicide Squad',
-      'Black Adam',
-      'Shazam! Fury of the Gods',
-      'The Flash',
-      'Blue Beetle',
-      'Aquaman and the Lost Kingdom',
-    ]),
-    SagaDef('Batman', color: Color(0xFF1B1B1B), titles: [
-      'Batman',
-      'Batman Returns',
-      'Batman Forever',
-      'Batman & Robin',
-      'Batman Begins',
-      'The Dark Knight',
-      'The Dark Knight Rises',
-      'The Lego Batman Movie',
-      'The Batman',
-      'Joker',
-      'Joker: Folie à Deux',
-    ]),
-    SagaDef('Superman', collectionQuery: 'Superman Collection', color: Color(0xFF0D47A1), titles: [
-      'Superman Returns',
-      'Man of Steel',
-    ]),
-    SagaDef('Spider-Man', collectionQuery: 'Spider-Man Collection', color: Color(0xFFB71C1C), titles: [
-      'The Amazing Spider-Man',
-      'The Amazing Spider-Man 2',
-      'Spider-Man: Homecoming',
-      'Spider-Man: Far From Home',
-      'Spider-Man: No Way Home',
-      'Spider-Man: Brand New Day',
-      'Spider-Man: Into the Spider-Verse',
-      'Spider-Man: Across the Spider-Verse',
-      'Venom',
-      'Venom: Let There Be Carnage',
-      'Venom: The Last Dance',
+      'Man of Steel|2013',
+      'Batman v Superman: Dawn of Justice|2016',
+      'Suicide Squad|2016',
+      'Wonder Woman|2017',
+      'Justice League|2017',
+      'Aquaman|2018',
+      'Shazam!|2019',
+      'Birds of Prey|2020',
+      'Wonder Woman 1984|2020',
+      "Zack Snyder's Justice League|2021",
+      'The Suicide Squad|2021',
+      'Black Adam|2022',
+      'Shazam! Fury of the Gods|2023',
+      'The Flash|2023',
+      'Blue Beetle|2023',
+      'Aquaman and the Lost Kingdom|2023',
+      'Superman|2025',
     ]),
     SagaDef(
       'X-Men',
@@ -383,26 +358,46 @@ class DiscoveryCatalog {
 
   /// Personnages : un cercle par héros, un clic = tous ses films.
   static const characters = <CharacterDef>[
-    CharacterDef('Batman', 'batman', 'The Batman', color: Color(0xFF212121)),
-    CharacterDef('Spider-Man', 'spider-man', 'Spider-Man: No Way Home', color: Color(0xFFC62828)),
-    CharacterDef('Superman', 'superman', 'Man of Steel', color: Color(0xFF1565C0)),
-    CharacterDef('Joker', 'joker', 'Joker', color: Color(0xFF6A1B9A)),
-    CharacterDef('Wonder Woman', 'wonder woman', 'Wonder Woman', color: Color(0xFFB8860B)),
-    CharacterDef('Iron Man', 'iron man', 'Iron Man', color: Color(0xFFB71C1C)),
+    CharacterDef('Batman', 'batman', 'The Batman|2022', color: Color(0xFF212121), titles: [
+      'Batman|1989', 'Batman Returns|1992', 'Batman Forever|1995', 'Batman & Robin|1997',
+      'Batman Begins|2005', 'The Dark Knight|2008', 'The Dark Knight Rises|2012',
+      'Batman v Superman: Dawn of Justice|2016', 'Justice League|2017', 'The Lego Batman Movie|2017',
+      "Zack Snyder's Justice League|2021", 'The Batman|2022', 'The Flash|2023',
+    ]),
+    CharacterDef('Spider-Man', 'spider-man', 'Spider-Man: No Way Home|2021', color: Color(0xFFC62828), titles: [
+      'Spider-Man|2002', 'Spider-Man 2|2004', 'Spider-Man 3|2007', 'The Amazing Spider-Man|2012',
+      'The Amazing Spider-Man 2|2014', 'Captain America: Civil War|2016', 'Spider-Man: Homecoming|2017',
+      'Avengers: Infinity War|2018', 'Spider-Man: Into the Spider-Verse|2018', 'Avengers: Endgame|2019',
+      'Spider-Man: Far From Home|2019', 'Spider-Man: No Way Home|2021', 'Spider-Man: Across the Spider-Verse|2023',
+      'Spider-Man: Brand New Day|2026',
+    ]),
+    CharacterDef('Superman', 'superman', 'Man of Steel|2013', color: Color(0xFF1565C0), titles: [
+      'Superman|1978', 'Superman II|1980', 'Superman III|1983', 'Superman IV: The Quest for Peace|1987',
+      'Superman Returns|2006', 'Man of Steel|2013', 'Batman v Superman: Dawn of Justice|2016',
+      'Justice League|2017', "Zack Snyder's Justice League|2021", 'Superman|2025',
+    ]),
+    CharacterDef('Joker', 'joker', 'Joker|2019', color: Color(0xFF6A1B9A), titles: [
+      'Batman|1989', 'The Dark Knight|2008', 'Suicide Squad|2016', 'Joker|2019', 'Joker: Folie à Deux|2024',
+    ]),
+    CharacterDef('Wonder Woman', 'wonder woman', 'Wonder Woman|2017', color: Color(0xFFB8860B), titles: [
+      'Batman v Superman: Dawn of Justice|2016', 'Wonder Woman|2017', 'Justice League|2017',
+      'Wonder Woman 1984|2020', "Zack Snyder's Justice League|2021",
+    ]),
+    CharacterDef('Iron Man', 'iron man', 'Iron Man|2008', color: Color(0xFFB71C1C)),
     CharacterDef('Captain America', 'captain america', 'Captain America: The Winter Soldier', color: Color(0xFF0D47A1)),
-    CharacterDef('Thor', 'thor', 'Thor: Ragnarok', color: Color(0xFF455A64)),
-    CharacterDef('Hulk', 'hulk', 'The Incredible Hulk', color: Color(0xFF2E7D32)),
-    CharacterDef('Wolverine', 'wolverine', 'Logan', color: Color(0xFFF9A825)),
+    CharacterDef('Thor', 'thor', 'Thor: Ragnarok|2017', color: Color(0xFF455A64)),
+    CharacterDef('Hulk', 'hulk', 'The Incredible Hulk|2008', color: Color(0xFF2E7D32)),
+    CharacterDef('Wolverine', 'wolverine', 'Logan|2017', color: Color(0xFFF9A825)),
     CharacterDef('Deadpool', 'deadpool', 'Deadpool', color: Color(0xFF8E0000)),
     CharacterDef('Venom', 'venom', 'Venom', color: Color(0xFF000000)),
-    CharacterDef('Harley Quinn', 'harley quinn', 'Birds of Prey', color: Color(0xFFAD1457)),
-    CharacterDef('Aquaman', 'aquaman', 'Aquaman', color: Color(0xFF00695C)),
-    CharacterDef('Flash', 'the flash', 'The Flash', color: Color(0xFFD84315)),
-    CharacterDef('Black Panther', 'black panther', 'Black Panther', color: Color(0xFF311B92)),
-    CharacterDef('James Bond', 'james bond', 'Skyfall', color: Color(0xFF263238)),
-    CharacterDef('Dark Vador', 'darth vader', 'Star Wars', color: Color(0xFF000000)),
+    CharacterDef('Harley Quinn', 'harley quinn', 'Birds of Prey|2020', color: Color(0xFFAD1457)),
+    CharacterDef('Aquaman', 'aquaman', 'Aquaman|2018', color: Color(0xFF00695C)),
+    CharacterDef('Flash', 'the flash', 'The Flash|2023', color: Color(0xFFD84315)),
+    CharacterDef('Black Panther', 'black panther', 'Black Panther|2018', color: Color(0xFF311B92)),
+    CharacterDef('James Bond', 'james bond', 'Skyfall|2012', color: Color(0xFF263238)),
+    CharacterDef('Dark Vador', 'darth vader', 'Star Wars|1977', color: Color(0xFF000000)),
     CharacterDef('Godzilla', 'godzilla', 'Godzilla x Kong: The New Empire', color: Color(0xFF1B5E20)),
-    CharacterDef('Sherlock Holmes', 'sherlock holmes', 'Sherlock Holmes', color: Color(0xFF4E342E)),
+    CharacterDef('Sherlock Holmes', 'sherlock holmes', 'Sherlock Holmes|2009', color: Color(0xFF4E342E)),
   ];
 
   static const movieStudios = <StudioDef>[

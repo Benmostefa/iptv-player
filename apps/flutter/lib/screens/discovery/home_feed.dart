@@ -28,11 +28,15 @@ class HomeFeed extends StatefulWidget {
   final Future<List<ContentItem>> providerNew;
   final void Function(String filterId) onOpenFilter;
 
+  /// Catégories du fournisseur (id, nom, nombre de titres).
+  final List<(String, String, int)> providerCategories;
+
   const HomeFeed({
     super.key,
     required this.isTv,
     required this.providerNew,
     required this.onOpenFilter,
+    this.providerCategories = const [],
   });
 
   @override
@@ -40,6 +44,18 @@ class HomeFeed extends StatefulWidget {
 }
 
 class _HomeFeedState extends State<HomeFeed> {
+  /// Catégories « spéciales » du fournisseur : Oscars, super-héros, sagas...
+  static final _special = RegExp(
+    r'oscar|palme|c[ée]sar|golden|globe|emmy|r[ée]compens|award|prim[ée]|'
+    r'h[ée]ro|marvel|\bdc\b|saga|collection|disney|pixar|ghibli|netflix|'
+    r'no[ëe]l|christmas|culte|classique|chef.?d|top\s?\d|imdb|meilleur',
+    caseSensitive: false,
+  );
+
+  List<(String, String, int)> get _selections => widget.providerCategories
+      .where((c) => _special.hasMatch(c.$2))
+      .toList();
+
   bool? _configured;
   late Future<List<DiscoveryEntry>> _top;
   late Future<List<DiscoveryEntry>> _trendingDay;
@@ -145,6 +161,17 @@ class _HomeFeedState extends State<HomeFeed> {
             builder: (entries) => [
               for (final e in entries.take(25))
                 PosterTile(item: e.item!, width: rowPosterWidth(context)),
+            ],
+          ),
+
+        if (_selections.isNotEmpty)
+          DiscoveryRow(
+            title: 'Sélections de ton fournisseur',
+            icon: Icons.emoji_events_outlined,
+            height: 110,
+            children: [
+              for (final c in _selections)
+                _SelectionTile(name: c.$2, count: c.$3, onTap: () => widget.onOpenFilter(c.$1)),
             ],
           ),
 
@@ -1347,6 +1374,75 @@ class _CharacterCircleState extends State<CharacterCircle> {
                 style: TextStyle(fontWeight: _hover ? FontWeight.w800 : FontWeight.w600),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Tuile d'une catégorie spéciale du fournisseur (ex. « OSCARS »).
+class _SelectionTile extends StatelessWidget {
+  final String name;
+  final int count;
+  final VoidCallback onTap;
+  const _SelectionTile({required this.name, required this.count, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final lower = name.toLowerCase();
+    final (IconData icon, Color color) = lower.contains('oscar') ||
+            lower.contains('palme') ||
+            lower.contains('award') ||
+            lower.contains('globe') ||
+            lower.contains('césar') ||
+            lower.contains('cesar')
+        ? (Icons.emoji_events, const Color(0xFFB8860B))
+        : RegExp(r'h[ée]ro|marvel|\bdc\b').hasMatch(lower)
+            ? (Icons.bolt, const Color(0xFFC62828))
+            : RegExp(r'no[ëe]l|christmas').hasMatch(lower)
+                ? (Icons.ac_unit, const Color(0xFF2E7D32))
+                : (Icons.collections_bookmark, const Color(0xFF37474F));
+    final clean = name.replaceAll(RegExp(r'^[^A-Za-zÀ-ÿ0-9]+|[|]'), ' ').trim();
+    return SizedBox(
+      width: 220,
+      child: Material(
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Ink(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [color, Color.lerp(color, Colors.black, 0.6)!],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Icon(icon, color: Colors.white, size: 34),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        clean,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                      ),
+                      if (count > 0)
+                        Text('$count titres', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -15,6 +15,7 @@ class SagaThemePlayer {
     'Marvel': 'Alan Silvestri The Avengers',
     'Harry Potter': "John Williams Hedwig's Theme",
     'X-Men': 'Ron Wasserman X-Men Theme',
+    'DC Univers': 'Hans Zimmer Junkie XL Is She With You',
     'La Terre du Milieu': 'Howard Shore Concerning Hobbits',
     'James Bond': 'James Bond Theme Monty Norman',
     'Fast & Furious': 'Wiz Khalifa See You Again',
