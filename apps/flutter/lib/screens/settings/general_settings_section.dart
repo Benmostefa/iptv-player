@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/widgets/omdb_key_dialog.dart';
@@ -210,6 +211,33 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
             subtitle: Text(UpdateService.currentLabel),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => checkForUpdates(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Trakt : synchroniser PC et téléphone'),
+            subtitle: const Text('Reprise de lecture partagée, ma liste, recommandations'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showTraktDialog(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.hd),
+            title: const Text('Images HD (Fanart.tv)'),
+            subtitle: const Text('Logos et fonds d\'écran haute qualité'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              final ok = await showFanartKeyDialog(context);
+              if (ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Clé Fanart.tv enregistrée'), backgroundColor: Colors.green),
+                );
+              }
+            },
           ),
         ),
         const SizedBox(height: 10),

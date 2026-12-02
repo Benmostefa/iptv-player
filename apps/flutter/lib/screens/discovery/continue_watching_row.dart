@@ -5,6 +5,7 @@ import 'package:another_iptv_player/models/content_type.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
 import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -57,6 +58,8 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
     final playlist = AppState.currentPlaylist;
     if (playlist == null) return;
     try {
+      // Films commencés sur un autre appareil (Trakt, une fois par lancement).
+      await TraktSync.pullPlayback();
       final all = await _service.getContinueWatching(playlist.id);
       final type = widget.isTv ? ContentType.series : ContentType.vod;
       final seenSeries = <String>{};

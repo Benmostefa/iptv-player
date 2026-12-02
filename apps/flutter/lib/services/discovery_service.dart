@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/models/watch_history.dart';
+import 'package:another_iptv_player/services/trakt_service.dart';
+import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/app_state.dart';
@@ -646,6 +650,65 @@ extension _FirstOrNull<T> on Iterable<T> {
   T? get firstOrNullSafe {
     final it = iterator;
     return it.moveNext() ? it.current : null;
+  }
+}
+
+/// Trakt : listes et reprise de lecture entre appareils.
+class TraktSync {
+  TraktSync._();
+
+  static Future<List<DiscoveryEntry>> _toEntries(List<TraktEntry> list, bool isTv) async {
+    final items = await DiscoveryService.pool(list, 8, (TraktEntry e) => TmdbService.instance.itemById(e.tmdbId, isTv: isTv));
+    return DiscoveryService.match([for (final r in items) if (r != null) r.$1]);
+  }
+
+  static Future<List<DiscoveryEntry>> watchlist(bool isTv) async =>
+      _toEntries(await TraktService.watchlist(isTv: isTv), isTv);
+
+  static Future<List<DiscoveryEntry>> recommendations(bool isTv) async =>
+      _toEntries(await TraktService.recommendations(isTv: isTv), isTv);
+
+  static bool _pulled = false;
+
+  /// Récupère les films commencés sur un autre appareil (une fois par
+  /// lancement) et les ajoute à « Continuer la lecture ».
+  static Future<int> pullPlayback({bool force = false}) async {
+    if (_pulled && !force) return 0;
+    _pulled = true;
+    final playlist = AppState.currentPlaylist;
+    if (playlist == null || !await TraktService.isConnected) return 0;
+    final service = WatchHistoryService();
+    var count = 0;
+    for (final e in await TraktService.playback()) {
+      try {
+        final r = await TmdbService.instance.itemById(e.tmdbId, isTv: false);
+        if (r == null) continue;
+        final found = await DiscoveryService.match([r.$1]);
+        if (found.isEmpty || found.first.item == null) continue;
+        final item = found.first.item!;
+        final local = await service.getWatchHistory(playlist.id, item.id);
+        if (local != null && e.pausedAt != null && !local.lastWatched.isBefore(e.pausedAt!)) continue;
+        final total = local?.totalDuration ?? Duration(minutes: r.$2 ?? 120);
+        final watched = Duration(milliseconds: (total.inMilliseconds * (e.progress ?? 0) / 100).round());
+        TraktService.suppressPush = true;
+        try {
+          await service.saveWatchHistory(WatchHistory(
+            playlistId: playlist.id,
+            contentType: ContentType.vod,
+            streamId: item.id,
+            watchDuration: watched,
+            totalDuration: total,
+            lastWatched: e.pausedAt ?? DateTime.now(),
+            imagePath: item.imagePath,
+            title: item.name,
+          ));
+        } finally {
+          TraktService.suppressPush = false;
+        }
+        count++;
+      } catch (_) {}
+    }
+    return count;
   }
 }
 

@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
 import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
@@ -101,6 +102,30 @@ class ContentCard extends StatelessWidget {
                     ),
                   ),
                   if (ratingBadge != null) ratingBadge,
+                  // Nouvel épisode cette semaine (TVmaze) : séries suivies.
+                  if (content.contentType == ContentType.series)
+                    Positioned(
+                      left: 4,
+                      right: 4,
+                      bottom: 34,
+                      child: ValueListenableBuilder<Set<String>>(
+                        valueListenable: TvmazeService.newEpisodes,
+                        builder: (context, set, _) => set.contains(TvmazeService.keyOf(content.name))
+                            ? Container(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE50914),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'Nouvel épisode',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ),
                   if (isRecent)
                     Positioned(
                       top: 4,

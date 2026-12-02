@@ -18,6 +18,14 @@ import 'package:another_iptv_player/screens/discovery/saga_universe_screen.dart'
 import 'package:another_iptv_player/screens/discovery/continue_watching_row.dart';
 import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/services/saga_theme_player.dart';
+import 'package:another_iptv_player/database/database.dart';
+import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/catalog_index.dart';
+import 'package:another_iptv_player/services/service_locator.dart';
+import 'package:another_iptv_player/services/trakt_service.dart';
+import 'package:another_iptv_player/services/tvmaze_service.dart';
+import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -60,6 +68,10 @@ class _HomeFeedState extends State<HomeFeed> {
   late Future<List<DiscoveryEntry>> _top;
   late Future<List<DiscoveryEntry>> _trendingDay;
   late Future<List<DiscoveryEntry>> _topRated;
+  bool _trakt = false;
+  Future<List<DiscoveryEntry>>? _traktWatchlist;
+  Future<List<DiscoveryEntry>>? _traktReco;
+  Future<List<ContentItem>>? _newEpisodes;
   late Future<List<DiscoveryEntry>> _upcoming;
 
   @override
@@ -87,8 +99,65 @@ class _HomeFeedState extends State<HomeFeed> {
       _trendingDay = DiscoveryService.trendingDay(widget.isTv);
       _topRated = DiscoveryService.topRated(widget.isTv);
       _upcoming = DiscoveryService.upcoming(widget.isTv);
+      _trakt = await TraktService.isConnected;
+      if (_trakt) {
+        _traktWatchlist = TraktSync.watchlist(widget.isTv);
+        _traktReco = TraktSync.recommendations(widget.isTv);
+      }
     }
+    if (widget.isTv) _newEpisodes = _loadNewEpisodes();
+    if (!mounted) return;
     setState(() => _configured = ok);
+  }
+
+  /// Séries suivies (favoris + regardées) avec un épisode sorti cette
+  /// semaine ou annoncé dans le mois (TVmaze).
+  Future<List<ContentItem>> _loadNewEpisodes() async {
+    final playlist = AppState.currentPlaylist;
+    if (playlist == null) return const [];
+    final db = getIt<AppDatabase>();
+    final favs = await (db.select(db.favorites)
+          ..where((t) => t.playlistId.equals(playlist.id) & t.contentType.equals(ContentType.series.index)))
+        .get();
+    final seen = <String>{};
+    final shows = <ContentItem>[];
+    for (final f in favs) {
+      if (seen.add(TvmazeService.keyOf(f.name))) {
+        final it = await CatalogIndex.findByName(f.name, ContentType.series);
+        if (it != null) shows.add(it);
+      }
+    }
+    final hist = await WatchHistoryService().getContinueWatching(playlist.id);
+    for (final h in hist) {
+      if (h.contentType != ContentType.series || h.seriesId == null) continue;
+      final name = await _seriesName(db, playlist.id, h.seriesId!);
+      if (name != null && seen.add(TvmazeService.keyOf(name))) {
+        final it = await CatalogIndex.findByName(name, ContentType.series);
+        if (it != null) shows.add(it);
+      }
+    }
+    final infos = await DiscoveryService.pool(shows.take(40).toList(), 6, (ContentItem c) => TvmazeService.show(c.name));
+    final out = <(ContentItem, TvShowInfo)>[];
+    for (var i = 0; i < infos.length; i++) {
+      final info = infos[i];
+      if (info == null) continue;
+      final next = info.next?.airdate;
+      if (info.hasNewEpisode() || (next != null && next.difference(DateTime.now()).inDays <= 30)) {
+        out.add((shows[i], info));
+      }
+    }
+    out.sort((a, b) => (a.$2.hasNewEpisode() ? 0 : 1).compareTo(b.$2.hasNewEpisode() ? 0 : 1));
+    _episodeInfo = {for (final o in out) o.$1.id: o.$2};
+    return [for (final o in out) o.$1];
+  }
+
+  Map<String, TvShowInfo> _episodeInfo = {};
+
+  static Future<String?> _seriesName(AppDatabase db, String playlistId, String seriesId) async {
+    final row = await (db.select(db.seriesStreams)
+          ..where((t) => t.playlistId.equals(playlistId) & t.seriesId.equals(seriesId)))
+        .getSingleOrNull();
+    return row?.name;
   }
 
   @override
@@ -161,6 +230,42 @@ class _HomeFeedState extends State<HomeFeed> {
             builder: (entries) => [
               for (final e in entries.take(25))
                 PosterTile(item: e.item!, width: rowPosterWidth(context)),
+            ],
+          ),
+
+        if (_newEpisodes != null)
+          FutureBuilder<List<ContentItem>>(
+            future: _newEpisodes,
+            builder: (context, snap) {
+              final list = snap.data ?? const <ContentItem>[];
+              if (list.isEmpty) return const SizedBox.shrink();
+              return DiscoveryRow(
+                title: 'Nouveaux épisodes de tes séries',
+                icon: Icons.new_releases,
+                children: [
+                  for (final c in list) _EpisodeTile(item: c, info: _episodeInfo[c.id]!, width: rowPosterWidth(context)),
+                ],
+              );
+            },
+          ),
+
+        if (_trakt && _traktWatchlist != null)
+          _futureRow(
+            future: _traktWatchlist!,
+            title: 'Ma liste Trakt',
+            icon: Icons.bookmark,
+            builder: (entries) => [
+              for (final e in entries) PosterTile(item: e.item!, width: rowPosterWidth(context)),
+            ],
+          ),
+
+        if (_trakt && _traktReco != null)
+          _futureRow(
+            future: _traktReco!,
+            title: 'Recommandé pour toi (Trakt)',
+            icon: Icons.auto_awesome,
+            builder: (entries) => [
+              for (final e in entries) PosterTile(item: e.item!, width: rowPosterWidth(context)),
             ],
           ),
 
@@ -1445,6 +1550,53 @@ class _SelectionTile extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// Couverture d'une série avec son épisode : « Nouveau : S03E05 » ou
+/// « S03E06 le 12/12 ».
+class _EpisodeTile extends StatelessWidget {
+  final ContentItem item;
+  final TvShowInfo info;
+  final double width;
+  const _EpisodeTile({required this.item, required this.info, required this.width});
+
+  @override
+  Widget build(BuildContext context) {
+    final isNew = info.hasNewEpisode();
+    final ep = isNew ? info.previous! : info.next!;
+    final d = ep.airdate;
+    final label = isNew
+        ? 'Nouveau : ${ep.code}'
+        : '${ep.code} le ${d == null ? '?' : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}'}';
+    return SizedBox(
+      width: width,
+      child: Stack(
+        children: [
+          PosterTile(item: item, width: width),
+          Positioned(
+            left: 6,
+            right: 6,
+            top: 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: isNew ? const Color(0xFFE50914) : Colors.black87,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

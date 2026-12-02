@@ -191,6 +191,12 @@ class _MovieScreenState extends State<MovieScreen> {
       _tmdb = details;
     });
     if (details != null) rememberTmdbRating(widget.contentItem, details.voteAverage);
+    if (details != null) {
+      // Fond haute qualité Fanart.tv (si la clé est enregistrée).
+      TmdbService.instance.bestBackdrop(details.id, isTv: false).then((u) {
+        if (mounted && u != null) setState(() => _fanartBackdrop = u);
+      });
+    }
     final imdb = await OmdbService.instance.imdbRating(details?.imdbId);
     if (mounted && imdb != null) setState(() => _imdbRating = imdb);
   }
@@ -349,7 +355,10 @@ class _MovieScreenState extends State<MovieScreen> {
     return widget.contentItem.vodStream?.streamIcon;
   }
 
+  String? _fanartBackdrop;
+
   String? get _backdropUrl {
+    if (_fanartBackdrop != null) return _fanartBackdrop;
     if (_tmdb?.backdropUrl != null) return _tmdb!.backdropUrl;
     if (_vodInfo != null) {
       final backdrop = _infoField('backdrop_path');

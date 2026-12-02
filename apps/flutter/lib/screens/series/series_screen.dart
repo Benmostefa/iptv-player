@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
 import 'package:another_iptv_player/widgets/favorite_list_buttons.dart';
@@ -430,6 +431,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
           // Rating Bölümü
           _buildRatingSection(),
           const SizedBox(height: 20),
+          _buildEpisodeCalendar(),
 
           // Continue Watching button (only when we have last opened episode)
           if (_lastOpenedEpisode != null) ...[
@@ -455,6 +457,53 @@ class _SeriesScreenState extends State<SeriesScreen> {
   }
 
   Future<List<DiscoveryEntry>>? _similarFuture;
+  Future<TvShowInfo?>? _tvInfo;
+
+  /// Prochain / dernier épisode (TVmaze).
+  Widget _buildEpisodeCalendar() {
+    _tvInfo ??= TvmazeService.show(widget.contentItem.name);
+    String date(DateTime? d) => d == null
+        ? '?'
+        : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+    return FutureBuilder<TvShowInfo?>(
+      future: _tvInfo,
+      builder: (context, snap) {
+        final info = snap.data;
+        if (info == null || (info.next == null && info.previous == null)) return const SizedBox.shrink();
+        final lines = <(IconData, Color, String)>[
+          if (info.hasNewEpisode())
+            (Icons.fiber_new, const Color(0xFFE50914),
+                'Nouvel épisode : ${info.previous!.code}${info.previous!.name != null ? ' « ${info.previous!.name} »' : ''} sorti le ${date(info.previous!.airdate)}'),
+          if (info.next != null)
+            (Icons.event, Colors.lightBlueAccent,
+                'Prochain épisode : ${info.next!.code}${info.next!.name != null ? ' « ${info.next!.name} »' : ''} le ${date(info.next!.airdate)}')
+          else if (info.status == 'Ended')
+            (Icons.flag, Colors.grey, 'Série terminée')
+          else if (!info.hasNewEpisode() && info.previous != null)
+            (Icons.history, Colors.grey, 'Dernier épisode : ${info.previous!.code} le ${date(info.previous!.airdate)}'),
+        ];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final l in lines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    children: [
+                      Icon(l.$1, color: l.$2, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(l.$3, style: const TextStyle(fontWeight: FontWeight.w600))),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   /// « Dans le même style » : séries proches, présentes dans l'abonnement.
   Widget _buildSimilarSection() {

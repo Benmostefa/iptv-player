@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:another_iptv_player/services/fanart_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Acteur / membre de l'équipe d'un film.
@@ -822,10 +823,47 @@ class TmdbService {
 
   final Map<String, String?> _logoCache = {};
 
+  /// Identifiant TVDB d'une série (pour Fanart.tv).
+  Future<int?> tvdbIdOf(int id) async {
+    final data = await _get('/tv/$id/external_ids', {});
+    final v = data?['tvdb_id'];
+    return v is int ? v : null;
+  }
+
+  /// Fond d'écran : Fanart.tv (haute qualité) si possible, sinon TMDB.
+  Future<String?> bestBackdrop(int id, {required bool isTv, String? fallback}) async {
+    if (await FanartService.instance.getApiKey() != null) {
+      final tvdb = isTv ? await tvdbIdOf(id) : null;
+      final fan = isTv
+          ? (tvdb == null ? null : await FanartService.instance.showBackground(tvdb))
+          : await FanartService.instance.movieBackground(id);
+      if (fan != null) return fan;
+    }
+    return fallback;
+  }
+
+  /// Fiche courte d'un film / d'une série par identifiant (+ durée en minutes).
+  Future<(TmdbItem, int?)?> itemById(int id, {required bool isTv}) async {
+    final data = await _get('/${isTv ? 'tv' : 'movie'}/$id', {'language': language});
+    if (data == null) return null;
+    final item = _itemFromJson(data, isTv: isTv);
+    if (item == null) return null;
+    final rt = data['runtime'];
+    return (item, rt is int ? rt : null);
+  }
+
   /// Logo du titre (PNG transparent) : français, sinon anglais, sinon autre.
   Future<String?> titleLogo(int id, {required bool isTv}) async {
     final key = '${isTv ? 'tv' : 'movie'}:$id';
     if (_logoCache.containsKey(key)) return _logoCache[key];
+    // Fanart.tv d'abord (logos plus nets), si la clé est enregistrée.
+    if (await FanartService.instance.getApiKey() != null) {
+      final tvdb = isTv ? await tvdbIdOf(id) : null;
+      final fan = isTv
+          ? (tvdb == null ? null : await FanartService.instance.showLogo(tvdb))
+          : await FanartService.instance.movieLogo(id);
+      if (fan != null) return _logoCache[key] = fan;
+    }
     final lang = language.split('-').first;
     final data = await _get('/${isTv ? 'tv' : 'movie'}/$id/images', {
       'include_image_language': '$lang,en,null',

@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/trakt_service.dart';
 import 'package:drift/drift.dart';
 import 'package:another_iptv_player/database/database.dart';
 import 'package:another_iptv_player/models/content_type.dart';
@@ -10,6 +11,7 @@ class WatchHistoryService {
   WatchHistoryService();
 
   Future<void> saveWatchHistory(WatchHistory history) async {
+    TraktService.onProgress(history); // synchronisation Trakt (si connecté)
     await _database
         .into(_database.watchHistories)
         .insertOnConflictUpdate(history.toDriftCompanion());
