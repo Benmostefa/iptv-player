@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/data/saga_lore_more.dart';
 import 'package:flutter/material.dart';
 
 /// Personnage d'une saga. [actor] sert à récupérer la photo sur TMDB.
@@ -47,7 +48,10 @@ class SagaLore {
   const SagaLore({required this.tagline, required this.intro, required this.accent, required this.sections});
 
   /// Univers d'une saga ("Nom" ou "Nom|tv"), s'il existe.
-  static SagaLore? of(String name, bool isTv) => _all[isTv ? '$name|tv' : name] ?? _all[name];
+  static SagaLore? of(String name, bool isTv) {
+    final key = isTv ? '$name|tv' : name;
+    return _all[key] ?? moreSagaLore[key] ?? _all[name] ?? moreSagaLore[name];
+  }
 }
 
 const _marvel = SagaLore(
