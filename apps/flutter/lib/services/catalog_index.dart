@@ -218,6 +218,54 @@ class CatalogIndex {
     return (ya - yb).abs() <= 1; // tolère un an d'écart (sortie FR / US)
   }
 
+  /// Meilleur titre parmi les catégories données du fournisseur (ex. sa
+  /// catégorie « OSCARS ») : la catégorie limite le choix, donc on peut
+  /// être moins strict sur le nom.
+  static Future<ContentItem?> bestInCategories(
+    Set<String> categoryIds,
+    List<String> titles, {
+    required bool isTv,
+    String? year,
+  }) async {
+    await ensureLoaded();
+    if (categoryIds.isEmpty) return null;
+    final targets = [
+      for (final t in titles)
+        if (tokensOf(TitleNormalizer.normalizeKey(t)).isNotEmpty) tokensOf(TitleNormalizer.normalizeKey(t)),
+    ];
+    if (targets.isEmpty) return null;
+    final y = int.tryParse(year ?? '');
+    double best = 0;
+    ContentItem? bestItem;
+    void consider(String? cat, String? itemYear, List<List<String>> segments, ContentItem Function() make) {
+      if (cat == null || !categoryIds.contains(cat)) return;
+      final iy = int.tryParse(itemYear ?? '');
+      if (y != null && iy != null && (iy - y).abs() > 1) return;
+      for (final t in targets) {
+        final sc = bestScore(t, segments);
+        if (sc > best) {
+          best = sc;
+          bestItem = make();
+        }
+      }
+    }
+
+    if (isTv) {
+      for (final list in _series.values) {
+        for (final e in list) {
+          consider(e.item.categoryId, e.year, e.segments, () => seriesToItem(e.item));
+        }
+      }
+    } else {
+      for (final list in _movies.values) {
+        for (final e in list) {
+          consider(e.item.categoryId, e.year, e.segments, () => movieToItem(e.item));
+        }
+      }
+    }
+    return best >= 0.5 ? bestItem : null;
+  }
+
   static ContentItem movieToItem(VodStream x) => ContentItem(
         x.streamId,
         x.name,

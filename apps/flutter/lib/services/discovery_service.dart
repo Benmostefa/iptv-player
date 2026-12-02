@@ -520,6 +520,54 @@ class DiscoveryService {
     return _tmdb.searchCompany(studio.companyQuery ?? studio.name);
   }
 
+  /// Films primés encore « non disponibles » : on les cherche dans la
+  /// catégorie de récompense du fournisseur (ex. « OSCARS »).
+  static Future<List<DiscoveryEntry>> _fromProviderCategories(
+    List<DiscoveryEntry> entries,
+    AwardDef award,
+  ) async {
+    if (entries.every((e) => e.available)) return entries;
+    final playlist = AppState.currentPlaylist;
+    if (playlist == null) return entries;
+    final n = award.name.toLowerCase();
+    final pattern = n.contains('oscar')
+        ? RegExp(r'oscar', caseSensitive: false)
+        : n.contains('palme')
+            ? RegExp(r'palme|cannes', caseSensitive: false)
+            : n.contains('globe')
+                ? RegExp(r'globe', caseSensitive: false)
+                : n.contains('emmy')
+                    ? RegExp(r'emmy', caseSensitive: false)
+                    : RegExp(r'r[ée]compens|award|prim[ée]', caseSensitive: false);
+    final db = getIt<AppDatabase>();
+    final cats = await (db.select(db.categories)
+          ..where((t) => t.playlistId.equals(playlist.id))
+          ..where((t) => t.type.equals(award.isTv ? 'series' : 'vod')))
+        .get();
+    final ids = {for (final c in cats) if (pattern.hasMatch(c.categoryName)) c.categoryId};
+    if (ids.isEmpty) return entries;
+    final used = {for (final e in entries) if (e.item != null) e.item!.id};
+    final out = <DiscoveryEntry>[];
+    for (final e in entries) {
+      if (e.available) {
+        out.add(e);
+        continue;
+      }
+      final item = await CatalogIndex.bestInCategories(
+        ids,
+        [e.tmdb.title, if (e.tmdb.originalTitle != null) e.tmdb.originalTitle!],
+        isTv: award.isTv,
+        year: e.tmdb.year,
+      );
+      if (item != null && used.add(item.id)) {
+        out.add(DiscoveryEntry(e.tmdb, item));
+      } else {
+        out.add(e);
+      }
+    }
+    return out;
+  }
+
   static Future<List<DiscoveryEntry>> award(AwardDef award) async {
     // Une série peut gagner plusieurs années : on regroupe les années.
     final years = <String, List<int>>{};
@@ -552,7 +600,8 @@ class DiscoveryService {
         yearsById[t.id] = years[order[i]]!..sort();
       }
     }
-    final matched = await match(list, keepMissing: true);
+    var matched = await match(list, keepMissing: true);
+    matched = await _fromProviderCategories(matched, award);
 
     final omdb = await OmdbService.instance.getApiKey() != null;
     return pool(matched, 6, (DiscoveryEntry e) async {
