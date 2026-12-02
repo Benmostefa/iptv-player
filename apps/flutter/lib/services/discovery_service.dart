@@ -4,6 +4,8 @@ import 'package:another_iptv_player/models/content_type.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/services/trakt_service.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
+import 'package:another_iptv_player/database/database.dart';
+import 'package:another_iptv_player/services/service_locator.dart';
 import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/app_state.dart';
@@ -701,6 +703,41 @@ class TraktSync {
             lastWatched: e.pausedAt ?? DateTime.now(),
             imagePath: item.imagePath,
             title: item.name,
+          ));
+        } finally {
+          TraktService.suppressPush = false;
+        }
+        count++;
+      } catch (_) {}
+    }
+
+    // Épisodes de séries commencés ailleurs.
+    final db = getIt<AppDatabase>();
+    for (final e in await TraktService.episodePlayback()) {
+      try {
+        final r = await TmdbService.instance.itemById(e.$1, isTv: true);
+        if (r == null) continue;
+        final found = await DiscoveryService.match([r.$1]);
+        if (found.isEmpty || found.first.item == null) continue;
+        final series = found.first.item!;
+        final eps = await db.getEpisodesBySeason(series.id, e.$2, playlist.id);
+        final ep = eps.where((x) => x.episodeNum == e.$3).firstOrNullSafe;
+        if (ep == null) continue; // série jamais ouverte sur cet appareil
+        final local = await service.getWatchHistory(playlist.id, ep.episodeId);
+        if (local != null && e.$5 != null && !local.lastWatched.isBefore(e.$5!)) continue;
+        final total = local?.totalDuration ?? const Duration(minutes: 45);
+        TraktService.suppressPush = true;
+        try {
+          await service.saveWatchHistory(WatchHistory(
+            playlistId: playlist.id,
+            contentType: ContentType.series,
+            streamId: ep.episodeId,
+            seriesId: series.id,
+            watchDuration: Duration(milliseconds: (total.inMilliseconds * e.$4 / 100).round()),
+            totalDuration: total,
+            lastWatched: e.$5 ?? DateTime.now(),
+            imagePath: series.imagePath,
+            title: ep.title,
           ));
         } finally {
           TraktService.suppressPush = false;

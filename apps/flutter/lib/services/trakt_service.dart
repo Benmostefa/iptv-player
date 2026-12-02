@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:another_iptv_player/database/database.dart';
 import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/services/service_locator.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/services/tmdb_service.dart';
 import 'package:another_iptv_player/utils/title_normalizer.dart';
@@ -217,7 +219,8 @@ class TraktService {
 
   /// Appelé à chaque enregistrement de la position de lecture (film).
   static void onProgress(WatchHistory h) {
-    if (suppressPush || h.contentType != ContentType.vod) return;
+    if (suppressPush) return;
+    if (h.contentType != ContentType.vod && h.contentType != ContentType.series) return;
     final total = h.totalDuration?.inMilliseconds ?? 0;
     final done = h.watchDuration?.inMilliseconds ?? 0;
     if (total < 120000 || done <= 0) return;
@@ -228,15 +231,25 @@ class TraktService {
     _pending[h.streamId] = Timer(const Duration(seconds: 15), () async {
       _pending.remove(h.streamId);
       if (!await isConnected) return;
-      final tmdb = await _tmdbIdFor(h);
-      if (tmdb == null) return;
+      Map<String, dynamic>? target;
+      if (h.contentType == ContentType.vod) {
+        final tmdb = await _tmdbIdFor(h);
+        if (tmdb != null) {
+          target = {
+            'movie': {
+              'ids': {'tmdb': tmdb},
+            },
+          };
+        }
+      } else {
+        target = await _episodeTarget(h);
+      }
+      if (target == null) return;
       final ok = await _api(
         'POST',
         progress >= 90 ? '/scrobble/stop' : '/scrobble/pause',
         body: {
-          'movie': {
-            'ids': {'tmdb': tmdb},
-          },
+          ...target,
           'progress': double.parse(progress.toStringAsFixed(1)),
         },
       );
@@ -256,6 +269,65 @@ class TraktService {
     map[h.streamId] = t.id;
     await p.setString(_kTmdbOf, json.encode(map));
     return t.id;
+  }
+
+  /// Épisode de série : identifiant TMDB de la série + saison + numéro.
+  static Future<Map<String, dynamic>?> _episodeTarget(WatchHistory h) async {
+    final db = getIt<AppDatabase>();
+    final ep = await db.findEpisodesById(h.streamId, h.playlistId);
+    if (ep == null) return null;
+    final show = await showTmdbId(h.playlistId, ep.seriesId);
+    if (show == null) return null;
+    return {
+      'show': {
+        'ids': {'tmdb': show},
+      },
+      'episode': {'season': ep.season, 'number': ep.episodeNum},
+    };
+  }
+
+  /// Identifiant TMDB d'une série de l'abonnement (gardé en mémoire).
+  static Future<int?> showTmdbId(String playlistId, String seriesId) async {
+    final p = await _prefs;
+    final map = Map<String, dynamic>.from(json.decode(p.getString(_kTmdbOf) ?? '{}') as Map);
+    final known = map['tv:$seriesId'];
+    if (known is int) return known;
+    final db = getIt<AppDatabase>();
+    final row = await (db.select(db.seriesStreams)
+          ..where((t) => t.playlistId.equals(playlistId))
+          ..where((t) => t.seriesId.equals(seriesId)))
+        .getSingleOrNull();
+    if (row == null) return null;
+    final parsed = TitleNormalizer.parse(row.name);
+    final t = await TmdbService.instance.searchItem(parsed.title, isTv: true, year: parsed.year);
+    if (t == null) return null;
+    map['tv:$seriesId'] = t.id;
+    await p.setString(_kTmdbOf, json.encode(map));
+    return t.id;
+  }
+
+  /// Épisodes en cours sur Trakt : (série TMDB, saison, numéro, %, date).
+  static Future<List<(int, int, int, double, DateTime?)>> episodePlayback() async {
+    final d = await _api('GET', '/sync/playback/episodes?limit=50');
+    if (d is! List) return const [];
+    final out = <(int, int, int, double, DateTime?)>[];
+    for (final e in d) {
+      if (e is! Map) continue;
+      final show = e['show'], ep = e['episode'];
+      if (show is! Map || ep is! Map) continue;
+      final ids = show['ids'];
+      final id = ids is Map ? ids['tmdb'] : null;
+      final season = ep['season'], number = ep['number'];
+      if (id is! int || season is! int || number is! int) continue;
+      out.add((
+        id,
+        season,
+        number,
+        (e['progress'] as num?)?.toDouble() ?? 0,
+        DateTime.tryParse('${e['paused_at'] ?? ''}')?.toLocal(),
+      ));
+    }
+    return out;
   }
 
   // ---- Lecture : récupération ---------------------------------------------

@@ -326,3 +326,51 @@ class _TraktDialogState extends State<_TraktDialog> {
     );
   }
 }
+
+
+/// Bouton « Ma liste Trakt » (visible seulement si Trakt est connecté).
+class TraktWatchlistButton extends StatefulWidget {
+  final Future<int?> Function() tmdbId;
+  final bool isTv;
+  const TraktWatchlistButton({super.key, required this.tmdbId, required this.isTv});
+
+  @override
+  State<TraktWatchlistButton> createState() => _TraktWatchlistButtonState();
+}
+
+class _TraktWatchlistButtonState extends State<TraktWatchlistButton> {
+  late final Future<bool> _connected = TraktService.isConnected;
+  bool _busy = false;
+  bool _added = false;
+
+  Future<void> _add() async {
+    setState(() => _busy = true);
+    final id = await widget.tmdbId();
+    final ok = id != null && await TraktService.addToWatchlist(id, isTv: widget.isTv);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _added = ok;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(ok ? 'Ajouté à ta liste Trakt' : 'Impossible d\'ajouter à Trakt pour le moment'),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: _connected,
+      builder: (context, snap) {
+        if (snap.data != true) return const SizedBox.shrink();
+        return OutlinedButton.icon(
+          icon: _busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : Icon(_added ? Icons.bookmark_added : Icons.bookmark_add_outlined),
+          label: Text(_added ? 'Dans ma liste Trakt' : 'Ma liste Trakt'),
+          onPressed: _busy || _added ? null : _add,
+        );
+      },
+    );
+  }
+}

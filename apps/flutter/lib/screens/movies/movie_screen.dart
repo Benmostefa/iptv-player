@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/services/omdb_service.dart';
@@ -1291,6 +1292,8 @@ class _MovieScreenState extends State<MovieScreen> {
       children: [
         FavoriteListButtons(item: widget.contentItem),
         if (trailer != null) trailer,
+        if (_tmdb != null)
+          TraktWatchlistButton(isTv: false, tmdbId: () async => _tmdb?.id),
       ],
     );
   }

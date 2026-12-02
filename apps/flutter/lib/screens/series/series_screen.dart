@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/services/tmdb_service.dart';
+import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/screens/discovery/discovery_widgets.dart';
@@ -426,7 +428,21 @@ class _SeriesScreenState extends State<SeriesScreen> {
           _buildVersionsSection(),
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
-            child: FavoriteListButtons(item: widget.contentItem),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FavoriteListButtons(item: widget.contentItem),
+                TraktWatchlistButton(
+                  isTv: true,
+                  tmdbId: () async {
+                    final p = TitleNormalizer.parse(widget.contentItem.name);
+                    return (await TmdbService.instance.searchItem(p.title, isTv: true, year: p.year))?.id;
+                  },
+                ),
+              ],
+            ),
           ),
           // Rating Bölümü
           _buildRatingSection(),
