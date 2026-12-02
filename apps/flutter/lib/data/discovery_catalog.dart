@@ -427,13 +427,13 @@ class DiscoveryCatalog {
     StudioDef('Apple TV', isTv: true, networkId: 2552, color: Color(0xFF000000)),
     StudioDef('Disney+', isTv: true, networkId: 2739, color: Color(0xFF0E1A3D)),
     StudioDef('Prime Video', isTv: true, networkId: 1024, color: Color(0xFF00A8E1)),
-    StudioDef('Canal+', isTv: true, networkId: 285, color: Color(0xFF000000)),
+    StudioDef('Canal+', isTv: true, networkId: 285, color: Color(0xFFFFFFFF), tint: null),
     StudioDef('FX', isTv: true, networkId: 88, color: Color(0xFF111111)),
     StudioDef('AMC', isTv: true, networkId: 174, color: Color(0xFF111111)),
     StudioDef('Hulu', isTv: true, networkId: 453, color: Color(0xFF0B0C0F), tint: null),
     StudioDef('Paramount+', isTv: true, networkId: 4330, color: Color(0xFF0064FF)),
     StudioDef('Showtime', isTv: true, networkId: 67, color: Color(0xFFB10000)),
-    StudioDef('BBC One', isTv: true, networkId: 4, color: Color(0xFF000000)),
+    StudioDef('BBC One', isTv: true, networkId: 4, color: Color(0xFFFFFFFF), tint: null),
   ];
 
   static const movieAwards = <AwardDef>[

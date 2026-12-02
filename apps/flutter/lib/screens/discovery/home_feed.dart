@@ -52,17 +52,30 @@ class HomeFeed extends StatefulWidget {
 }
 
 class _HomeFeedState extends State<HomeFeed> {
-  /// Catégories « spéciales » du fournisseur : Oscars, super-héros, sagas...
-  static final _special = RegExp(
-    r'oscar|palme|c[ée]sar|golden|globe|emmy|r[ée]compens|award|prim[ée]|'
-    r'h[ée]ro|marvel|\bdc\b|saga|collection|disney|pixar|ghibli|netflix|'
-    r'no[ëe]l|christmas|culte|classique|chef.?d|top\s?\d|imdb|meilleur',
+  static final _heroRe = RegExp(r'h[ée]ro|marvel|\bdc\b|comics?', caseSensitive: false);
+  static final _awardRe = RegExp(
+    r'oscar|palme|cannes|c[ée]sar|golden|globe|emmy|r[ée]compens|award|prim[ée]',
     caseSensitive: false,
   );
 
-  List<(String, String, int)> get _selections => widget.providerCategories
-      .where((c) => _special.hasMatch(c.$2))
-      .toList();
+  List<(String, String, int)> get _heroCats =>
+      widget.providerCategories.where((c) => _heroRe.hasMatch(c.$2)).toList();
+  List<(String, String, int)> get _awardCats =>
+      widget.providerCategories.where((c) => _awardRe.hasMatch(c.$2)).toList();
+
+  static String _cleanCat(String name) =>
+      name.replaceAll(RegExp(r'^[^A-Za-zÀ-ÿ0-9]+|\|'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static String _awardArtFor(String name) {
+    final n = name.toLowerCase();
+    if (n.contains('palme') || n.contains('cannes')) return 'Parasite|2019';
+    if (n.contains('globe')) return 'Oppenheimer|2023';
+    if (n.contains('emmy')) return 'Shōgun';
+    if (n.contains('sar')) return 'Anatomie d\'une chute|2023';
+    return 'Oppenheimer|2023';
+  }
+
+
 
   bool? _configured;
   late Future<List<DiscoveryEntry>> _top;
@@ -271,23 +284,24 @@ class _HomeFeedState extends State<HomeFeed> {
             ],
           ),
 
-        if (_selections.isNotEmpty)
-          DiscoveryRow(
-            title: 'Sélections de ton fournisseur',
-            icon: Icons.emoji_events_outlined,
-            height: 110,
-            children: [
-              for (final c in _selections)
-                _SelectionTile(name: c.$2, count: c.$3, onTap: () => widget.onOpenFilter(c.$1)),
-            ],
-          ),
-
         DiscoveryRow(
           title: 'Sagas',
           icon: Icons.collections_bookmark,
           height: 140,
           onSeeAll: () => widget.onOpenFilter('__sagas__'),
-          children: [for (final s in sagas) SagaTile(saga: s)],
+          children: [
+            // Catégories « super-héros » de ton fournisseur, en tête des sagas.
+            for (final c in _heroCats)
+              ProviderCategoryTile(
+                name: _cleanCat(c.$2),
+                count: c.$3,
+                artFrom: 'Avengers: Endgame|2019',
+                color: const Color(0xFFB71C1C),
+                icon: Icons.bolt,
+                onTap: () => widget.onOpenFilter(c.$1),
+              ),
+            for (final s in sagas) SagaTile(saga: s),
+          ],
         ),
 
         if (!widget.isTv)
@@ -311,7 +325,20 @@ class _HomeFeedState extends State<HomeFeed> {
           icon: Icons.military_tech,
           height: 140,
           onSeeAll: () => widget.onOpenFilter('__awards__'),
-          children: [for (final a in awards) AwardTile(award: a)],
+          children: [
+            // Catégories « Oscars », « Palme d'or »... de ton fournisseur.
+            for (final c in _awardCats)
+              ProviderCategoryTile(
+                name: _cleanCat(c.$2),
+                count: c.$3,
+                artFrom: _awardArtFor(c.$2),
+                color: const Color(0xFF8D6E00),
+                icon: Icons.emoji_events,
+                gold: true,
+                onTap: () => widget.onOpenFilter(c.$1),
+              ),
+            for (final a in awards) AwardTile(award: a),
+          ],
         ),
 
         if (_configured!)
@@ -1489,69 +1516,39 @@ class _CharacterCircleState extends State<CharacterCircle> {
 }
 
 
-/// Tuile d'une catégorie spéciale du fournisseur (ex. « OSCARS »).
-class _SelectionTile extends StatelessWidget {
+/// Tuile d'une catégorie du fournisseur (ex. « OSCARS », « Super-héros »)
+/// avec une image de film en fond.
+class ProviderCategoryTile extends StatelessWidget {
   final String name;
   final int count;
+  final String artFrom;
+  final Color color;
+  final IconData icon;
+  final bool gold;
   final VoidCallback onTap;
-  const _SelectionTile({required this.name, required this.count, required this.onTap});
+  const ProviderCategoryTile({
+    super.key,
+    required this.name,
+    required this.count,
+    required this.artFrom,
+    required this.color,
+    required this.icon,
+    required this.onTap,
+    this.gold = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final lower = name.toLowerCase();
-    final (IconData icon, Color color) = lower.contains('oscar') ||
-            lower.contains('palme') ||
-            lower.contains('award') ||
-            lower.contains('globe') ||
-            lower.contains('césar') ||
-            lower.contains('cesar')
-        ? (Icons.emoji_events, const Color(0xFFB8860B))
-        : RegExp(r'h[ée]ro|marvel|\bdc\b').hasMatch(lower)
-            ? (Icons.bolt, const Color(0xFFC62828))
-            : RegExp(r'no[ëe]l|christmas').hasMatch(lower)
-                ? (Icons.ac_unit, const Color(0xFF2E7D32))
-                : (Icons.collections_bookmark, const Color(0xFF37474F));
-    final clean = name.replaceAll(RegExp(r'^[^A-Za-zÀ-ÿ0-9]+|[|]'), ' ').trim();
-    return SizedBox(
-      width: 220,
-      child: Material(
-        borderRadius: BorderRadius.circular(12),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Ink(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [color, Color.lerp(color, Colors.black, 0.6)!],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                Icon(icon, color: Colors.white, size: 34),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        clean,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-                      ),
-                      if (count > 0)
-                        Text('$count titres', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+    return FutureBuilder<String?>(
+      future: DiscoveryService.backdropOf(artFrom),
+      builder: (context, snap) => ArtTile(
+        title: name.toUpperCase(),
+        subtitle: count > 0 ? 'Ton fournisseur · $count titres' : 'Ton fournisseur',
+        backdropUrl: snap.data,
+        color: color,
+        badgeIcon: icon,
+        titleColor: gold ? const Color(0xFFE8C766) : Colors.white,
+        onTap: onTap,
       ),
     );
   }

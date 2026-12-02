@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:another_iptv_player/models/content_type.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/services/trakt_service.dart';
+import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/database/database.dart';
 import 'package:another_iptv_player/services/service_locator.dart';
@@ -363,8 +364,22 @@ class DiscoveryService {
   /// Prochaines sorties (films) / séries en cours de diffusion — y compris
   /// ce qui n'est pas encore dans l'abonnement.
   static Future<List<DiscoveryEntry>> upcoming(bool isTv) async {
+    final now = DateTime.now();
+    String d(DateTime x) => x.toIso8601String().substring(0, 10);
     final list = isTv
-        ? await _tmdb.fetchList('/tv/on_the_air', pages: 2, isTv: true)
+        ? await _tmdb.fetchList(
+            '/discover/tv',
+            params: {
+              'air_date.gte': d(now.subtract(const Duration(days: 3))),
+              'air_date.lte': d(now.add(const Duration(days: 30))),
+              'sort_by': 'popularity.desc',
+              // Ni infos, ni talk-shows, ni téléréalité, ni feuilletons quotidiens.
+              'without_genres': '10763,10764,10767,10766',
+              'vote_count.gte': '30',
+            },
+            pages: 3,
+            isTv: true,
+          )
         : await _tmdb.fetchList(
             '/movie/upcoming',
             params: {'region': 'FR'},
@@ -372,11 +387,29 @@ class DiscoveryService {
             isTv: false,
           );
     final today = DateTime.now().toIso8601String().substring(0, 10);
-    final filtered = isTv
-        ? list
-        : list.where((t) => (t.date ?? '').compareTo(today) >= 0).toList();
-    filtered.sort((a, b) => (a.date ?? '').compareTo(b.date ?? ''));
-    return match(filtered, keepMissing: true);
+    final filtered = (isTv ? list : list.where((t) => (t.date ?? '').compareTo(today) >= 0).toList())
+        .where((t) => t.originalLanguage != 'ar')
+        .toList();
+    if (!isTv) {
+      filtered.sort((a, b) => (a.date ?? '').compareTo(b.date ?? ''));
+      return match(filtered, keepMissing: true);
+    }
+    // Séries : celles de ton abonnement d'abord, avec la date du prochain
+    // épisode (TVmaze) au lieu de la date de la 1re saison.
+    final matched = await match(filtered, keepMissing: true);
+    matched.sort((a, b) => (a.available ? 0 : 1).compareTo(b.available ? 0 : 1));
+    return pool(matched, 6, (DiscoveryEntry e) async {
+      final info = await TvmazeService.show(e.tmdb.title);
+      final next = info?.next;
+      final prev = info?.previous;
+      String fmt(DateTime x) => '${x.day.toString().padLeft(2, '0')}/${x.month.toString().padLeft(2, '0')}';
+      final label = next?.airdate != null
+          ? '${next!.code} le ${fmt(next.airdate!)}'
+          : (info?.hasNewEpisode() ?? false) && prev?.airdate != null
+              ? 'Nouveau : ${prev!.code}'
+              : 'Nouvelle saison';
+      return e.copyWith(label: label);
+    });
   }
 
   /// Films / séries pour enfants (famille) ou d'animation, disponibles.
@@ -684,13 +717,31 @@ class DiscoveryService {
   /// Image du dernier lauréat pour la tuile d'une récompense.
   static final Map<String, Future<String?>> _awardArt = {};
 
+  static final Set<String> _awardArtUsed = {};
+
+  /// Image d'une récompense : un lauréat récent, différent pour chaque
+  /// tuile (sinon Emmy et Golden Globes montrent la même série).
   static Future<String?> awardArt(AwardDef award) =>
-      _awardArt[award.name + award.subtitle] ??= () async {
-        if (!await _tmdb.isConfigured || award.winners.isEmpty) return null;
-        final w = award.winners.first;
-        final t = await _tmdb.searchItem(w.$1, isTv: award.isTv, year: award.isTv ? null : '${w.$2}');
-        return t?.backdropUrl;
+      _awardArt[award.name + award.subtitle] ??= () {
+        if (award.winners.isEmpty) return Future<String?>.value(null);
+        final w = award.winners.firstWhere(
+          (x) => !_awardArtUsed.contains(x.$1),
+          orElse: () => award.winners.first,
+        );
+        _awardArtUsed.add(w.$1);
+        return () async {
+          if (!await _tmdb.isConfigured) return null;
+          final t = await _tmdb.searchItem(w.$1, isTv: award.isTv, year: award.isTv ? null : '${w.$2}');
+          if (t == null) return null;
+          return _tmdb.bestBackdrop(t.id, isTv: award.isTv, fallback: t.backdropUrl);
+        }();
       }();
+
+  /// Image de fond d'un titre ("Titre|année"), en HD si possible.
+  static final Map<String, Future<String?>> _backdropOf = {};
+  static Future<String?> backdropOf(String title, {bool isTv = false}) =>
+      _backdropOf['$isTv$title'] ??= _searchTitle(title, isTv).then((t) =>
+          t == null ? null : _tmdb.bestBackdrop(t.id, isTv: isTv, fallback: t.backdropUrl));
 
   /// Films de la même saga qu'un film donné.
   static Future<List<DiscoveryEntry>> collection(int collectionId) async =>
