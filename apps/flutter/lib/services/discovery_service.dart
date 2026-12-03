@@ -906,7 +906,7 @@ class TraktSync {
         final found = await DiscoveryService.match([r.$1]);
         if (found.isEmpty || found.first.item == null) continue;
         final item = found.first.item!;
-        if (wasDismissed(item.id, e.pausedAt)) continue;
+        if (wasDismissed(item.id, e.pausedAt) || wasDismissed('movie:${e.tmdbId}', e.pausedAt)) continue;
         final local = await service.getWatchHistory(playlist.id, item.id);
         if (local != null && e.pausedAt != null && !local.lastWatched.isBefore(e.pausedAt!)) continue;
         final total = local?.totalDuration ?? Duration(minutes: r.$2 ?? 120);
@@ -942,7 +942,7 @@ class TraktSync {
         final eps = await db.getEpisodesBySeason(series.id, e.$2, playlist.id);
         final ep = eps.where((x) => x.episodeNum == e.$3).firstOrNullSafe;
         if (ep == null) continue; // série jamais ouverte sur cet appareil
-        if (wasDismissed(ep.episodeId, e.$5)) continue;
+        if (wasDismissed(ep.episodeId, e.$5) || wasDismissed('ep:${e.$1}:${e.$2}:${e.$3}', e.$5)) continue;
         final local = await service.getWatchHistory(playlist.id, ep.episodeId);
         if (local != null && e.$5 != null && !local.lastWatched.isBefore(e.$5!)) continue;
         final total = local?.totalDuration ?? const Duration(minutes: 45);

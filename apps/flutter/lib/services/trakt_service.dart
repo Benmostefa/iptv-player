@@ -364,8 +364,29 @@ class TraktService {
   static Future<void> onRemoved(WatchHistory h) async {
     final p = await _prefs;
     final map = await dismissed();
-    map[h.streamId] = DateTime.now().millisecondsSinceEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    map[h.streamId] = now;
     await p.setString(_kDismissed, json.encode(map));
+    // Retenu aussi par film / épisode TMDB : une autre version du même film
+    // (4K, autre langue) ne revient pas non plus par Trakt.
+    Future<void> remember(String key) async {
+      final m = await dismissed();
+      m[key] = now;
+      await p.setString(_kDismissed, json.encode(m));
+    }
+    try {
+      if (h.contentType == ContentType.vod) {
+        final tmdb = await _tmdbIdFor(h);
+        if (tmdb != null) await remember('movie:$tmdb');
+      } else if (h.contentType == ContentType.series) {
+        final target = await _episodeTarget(h);
+        if (target != null) {
+          final show = ((target['show'] as Map)['ids'] as Map)['tmdb'];
+          final ep = target['episode'] as Map;
+          await remember('ep:$show:${ep['season']}:${ep['number']}');
+        }
+      }
+    } catch (_) {}
     if (!await isConnected) return;
     // On efface aussi la position enregistrée chez Trakt.
     try {

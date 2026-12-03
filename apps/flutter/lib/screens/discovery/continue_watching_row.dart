@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/utils/title_normalizer.dart';
+import 'package:another_iptv_player/utils/content_grouping.dart';
 import 'dart:async';
 
 import 'package:another_iptv_player/controllers/watch_history_controller.dart';
@@ -78,9 +80,31 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
     } catch (_) {}
   }
 
+  /// Retire la carte : toutes les versions du film (4K, HD, autre langue),
+  /// ou tous les épisodes commencés de la série — sinon une autre version
+  /// ou l'épisode d'avant prenait aussitôt sa place.
   Future<void> _remove(WatchHistory h) async {
-    await _service.deleteWatchHistory(h.playlistId, h.streamId);
+    final all = await _service.getContinueWatching(h.playlistId);
+    final targets = all.where((x) {
+      if (x.streamId == h.streamId) return true;
+      if (x.contentType != h.contentType) return false;
+      // Les épisodes / versions terminés restent dans l'historique (« vu »).
+      final p = _progress(x);
+      if (p > 0.90) return false;
+      if (h.seriesId != null) return x.seriesId == h.seriesId;
+      return ContentGrouping.isSameWork(h.title, x.title);
+    }).toList();
+    if (!targets.any((x) => x.streamId == h.streamId)) targets.add(h);
+    for (final x in targets) {
+      await _service.deleteWatchHistory(x.playlistId, x.streamId);
+    }
+    if (mounted) setState(() => _items = _items.where((x) => !targets.any((t) => t.streamId == x.streamId)).toList());
     _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('« ${TitleNormalizer.parse(h.title).title} » retiré de « Continuer la lecture ».')),
+      );
+    }
   }
 
   /// « Déjà vu » : on le garde dans l'historique, mais comme terminé.
@@ -150,6 +174,41 @@ class _ResumeCardState extends State<_ResumeCard> {
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
 
+  void _showOptions(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                TitleNormalizer.parse(widget.history.title).title,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.close),
+              title: const Text('Retirer de « Continuer la lecture »'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onRemove();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.check_circle_outline),
+              title: const Text('Déjà vu (terminé)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onWatched();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   String _remaining() {
     final h = widget.history;
     final left = (h.totalDuration ?? Duration.zero) - (h.watchDuration ?? Duration.zero);
@@ -170,6 +229,9 @@ class _ResumeCardState extends State<_ResumeCard> {
         onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
           onTap: widget.onTap,
+          // Appui long (téléphone) ou clic droit (PC) : retirer / déjà vu.
+          onLongPress: () => _showOptions(context),
+          onSecondaryTap: () => _showOptions(context),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
