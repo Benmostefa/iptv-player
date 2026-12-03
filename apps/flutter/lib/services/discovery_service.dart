@@ -77,13 +77,23 @@ class DiscoveryService {
 
   static void clearCache() => _matchCache.clear();
 
+  static final _arabicScript = RegExp(r'[\u0600-\u06FF]');
+
+  /// Autres noms possibles donnés par une saga : "Rocky 5", "Shrek 3",
+  /// "L'Âge de glace 5" (le fournisseur numérote souvent les suites).
+  static final Map<String, List<String>> _altTitles = {};
+
   /// Comment chaque film a été reconnu (pour le rapport de diagnostic).
   static final Map<String, String> matchReason = {};
 
   static Future<ContentItem?> _matchOne(TmdbItem t) async {
     final key = '${t.isTv ? 'tv' : 'movie'}:${t.id}';
     if (_matchCache.containsKey(key)) return _matchCache[key];
-    final titles = [t.title, if (t.originalTitle != null) t.originalTitle!];
+    final titles = [
+      t.title,
+      if (t.originalTitle != null) t.originalTitle!,
+      ...?_altTitles[key],
+    ];
     ContentItem? item;
 
     // 1. Identifiant TMDB donné par le fournisseur : correspondance exacte.
@@ -125,6 +135,11 @@ class DiscoveryService {
       final found = <ContentItem>[];
       for (final c in candidates) {
         if (otherFilm(c.$1)) continue;
+        // Un nom en arabe n'est jamais pris pour un film non arabe.
+        if (t.originalLanguage != 'ar' && _arabicScript.hasMatch(c.$1.name)) {
+          matchReason['$key|refus|${c.$1.name}'] = 'nom en arabe';
+          continue;
+        }
         // La couverture du fournisseur vient de TMDB : on vérifie qu'elle
         // appartient bien à CE film (sinon : mauvais film, fausse couverture).
         final pc = await _posterCheck(c.$1, t);
@@ -559,7 +574,28 @@ class DiscoveryService {
       }
       if (!saga.isTv) list.sort((a, b) => (a.date ?? '9999').compareTo(b.date ?? '9999'));
     }
+    if (!saga.isTv) _addNumberedTitles(list);
     return match(list, keepMissing: true);
+  }
+
+  /// Saga dont la plupart des films commencent comme le 1er ("Rocky",
+  /// "Shrek", "Jurassic") : le Nième film peut s'appeler "<1er titre> N".
+  static void _addNumberedTitles(List<TmdbItem> list) {
+    if (list.length < 3 || list.length > 12) return;
+    final base = list.first.title;
+    final first = CatalogIndex.tokensOf(TitleNormalizer.normalizeKey(base));
+    if (first.isEmpty) return;
+    final same = list.where((t) {
+      final tk = CatalogIndex.tokensOf(TitleNormalizer.normalizeKey(t.title));
+      return tk.isNotEmpty && tk.first == first.first;
+    }).length;
+    if (same * 2 < list.length) return;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+    for (var i = 1; i < list.length; i++) {
+      final t = list[i];
+      if ((t.date ?? '9999') > today) continue;
+      _altTitles['movie:${t.id}'] = ['$base ${i + 1}'];
+    }
   }
 
   static Future<List<DiscoveryEntry>> studio(StudioDef studio) async {

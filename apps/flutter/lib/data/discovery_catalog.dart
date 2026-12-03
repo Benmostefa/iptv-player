@@ -493,7 +493,7 @@ class DiscoveryCatalog {
       ('The Tree of Life', 2011),
       ('Uncle Boonmee Who Can Recall His Past Lives', 2010),
       ('The White Ribbon', 2009),
-      ('The Class', 2008),
+      ('Entre les murs', 2008),
       ('4 Months, 3 Weeks and 2 Days', 2007),
       ('The Wind That Shakes the Barley', 2006),
       ("L'Enfant", 2005),

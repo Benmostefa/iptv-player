@@ -18,7 +18,11 @@ class _Entry<T> {
   /// Morceaux du nom séparés par " - ", ":", "|" ou des parenthèses
   /// ("James Bond 007 - Goldfinger", "Les Infiltrés (The Departed)").
   final List<String> parts;
-  _Entry(this.item, this.year, this.key, [this.parts = const []]);
+
+  /// Morceaux sûrs d'un nom bilingue, coupé à l'année ou à la qualité :
+  /// "Démineurs HD The Hurt Locker" → "demineurs", "hurt locker".
+  final List<String> strong;
+  _Entry(this.item, this.year, this.key, [this.parts = const [], this.strong = const []]);
 
   List<String>? _tokens;
   List<String> get tokens => _tokens ??= CatalogIndex.tokensOf(key);
@@ -33,6 +37,8 @@ class _Entry<T> {
         if (year != null)
           for (final p in parts)
             if (CatalogIndex.tokensOf(p).isNotEmpty) CatalogIndex.tokensOf(p),
+        for (final p in strong)
+          if (CatalogIndex.tokensOf(p).isNotEmpty) CatalogIndex.tokensOf(p),
       ];
 }
 
@@ -100,6 +106,7 @@ class CatalogIndex {
     final targetHasNumber = target.any(_number.hasMatch);
     var best = 0.0;
     for (var seg in segments) {
+      final orig = seg;
       // "Harry Potter 1 à l'école des sorciers" : le numéro ajouté par le
       // fournisseur ne compte pas (seulement pour les titres assez longs).
       if (!targetHasNumber) {
@@ -111,10 +118,34 @@ class CatalogIndex {
           seg = seg.sublist(0, seg.length - 1);
         }
       }
-      final sc = similarity(target, seg);
+      var sc = similarity(target, seg);
+      if (sc < 0.7) {
+        final c = _containment(target, orig);
+        if (c > sc) sc = c;
+      }
       if (sc > best) best = sc;
     }
     return best;
+  }
+
+  /// Titre entièrement contenu dans le nom du fournisseur, qui y a ajouté le
+  /// titre original ou un acteur ("Forrest Gump Tom Hanks"), ou l'inverse
+  /// ("L'Âge de glace 3" dans "L'Âge de glace 3 : Le Temps des dinosaures").
+  /// Score volontairement < 0.8 : ces noms sont toujours vérifiés ensuite.
+  static double _containment(List<String> target, List<String> seg) {
+    if (target.length < 2 || seg.isEmpty || seg.first != target.first) return 0;
+    final s = seg.toSet();
+    final t = target.toSet();
+    if (t.every(s.contains)) {
+      // Un numéro en plus ("Iron Man 2") = une suite, pas le même film.
+      final extra = s.where((x) => _number.hasMatch(x) && !t.contains(x) && x != '1');
+      if (extra.isNotEmpty && t.length < 4) return 0;
+      return 0.7 + 0.09 * similarity(target, seg);
+    }
+    if (seg.length >= 3 && s.any(_number.hasMatch) && s.every(t.contains)) {
+      return 0.7 + 0.09 * similarity(target, seg);
+    }
+    return 0;
   }
 
   // ---- Comparaison souple des titres -------------------------------
@@ -126,11 +157,21 @@ class CatalogIndex {
   };
   static const _roman = {'ii': '2', 'iii': '3', 'iv': '4', 'vi': '6', 'vii': '7', 'viii': '8'};
 
-  static List<String> tokensOf(String key) => key
-      .split(' ')
-      .where((t) => t.isNotEmpty && !_stopWords.contains(t))
-      .map((t) => _roman[t] ?? t)
-      .toList();
+  static const _ordinals = {
+    'deuxieme': '2', 'troisieme': '3', 'quatrieme': '4', 'cinquieme': '5', 'sixieme': '6',
+    '2eme': '2', '3eme': '3', '4eme': '4', '5eme': '5', '2e': '2', '3e': '3',
+  };
+
+  static List<String> tokensOf(String key) {
+    final out = key
+        .split(' ')
+        .where((t) => t.isNotEmpty && !_stopWords.contains(t))
+        .map((t) => _roman[t] ?? _ordinals[t] ?? t)
+        .toList();
+    // "Rocky V" = "Rocky 5" (seulement en dernier mot : "Batman v Superman").
+    if (out.length >= 2 && out.last == 'v') out[out.length - 1] = '5';
+    return out;
+  }
 
   /// Ressemblance 0..1 entre deux titres (le premier mot doit être le même).
   static double similarity(List<String> a, List<String> b) {
@@ -174,12 +215,12 @@ class CatalogIndex {
       final movieMap = <String, List<_Entry<VodStream>>>{};
       for (var i = 0; i < movies.length; i++) {
         final k = movieKeys[i];
-        movieMap.putIfAbsent(k[0], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n')));
+        movieMap.putIfAbsent(k[0], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n'), k[3].isEmpty ? const [] : k[3].split('\n')));
       }
       final seriesMap = <String, List<_Entry<SeriesStream>>>{};
       for (var i = 0; i < series.length; i++) {
         final k = seriesKeys[i];
-        seriesMap.putIfAbsent(k[0], () => []).add(_Entry(series[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n')));
+        seriesMap.putIfAbsent(k[0], () => []).add(_Entry(series[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n'), k[3].isEmpty ? const [] : k[3].split('\n')));
       }
 
       if (_playlistId == playlistId) {
@@ -221,8 +262,44 @@ class CatalogIndex {
           .where((k) => k.isNotEmpty && k != p.key)
           .toSet()
           .join('\n');
-      return [p.key, p.year ?? '', parts];
+      final strong = _strongParts(n).where((k) => k != p.key).toSet().join('\n');
+      return [p.key, p.year ?? '', parts, strong];
     }).toList();
+  }
+
+  // Année entre parenthèses ou qualité placée AU MILIEU du nom : c'est là que
+  // le fournisseur colle le titre original ("Titre FR (2025) Titre EN").
+  static final _strongSplit = RegExp(
+    r'\(\s*(?:19|20)\d{2}[^)]*\)|\s+(?:4K|UHD|FHD|HD|SD|3D)(?=\s+\S)',
+    caseSensitive: false,
+  );
+
+  static List<String> _strongParts(String raw) {
+    var s = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceFirst(RegExp(r'^(?:\s*[\[|][^\]|]{1,12}[\]|])+\s*'), '');
+    s = s.replaceFirst(RegExp(r'\s\|[^|]+\|?\s*$'), '');
+    final pieces = s.split(_strongSplit);
+    if (pieces.length < 2) return const [];
+    final out = <String>[];
+    var headHasNumber = false;
+    for (var i = 0; i < pieces.length; i++) {
+      final piece = pieces[i].trim();
+      if (piece.isEmpty) continue;
+      // "Rocky 2 HD : La Revanche" : la suite d'un sous-titre n'est pas un titre.
+      if (out.isNotEmpty && RegExp(r'^[:\-–,]').hasMatch(piece)) continue;
+      final k = TitleNormalizer.normalizeKey(piece);
+      if (k.isEmpty) continue;
+      final tk = tokensOf(k);
+      if (out.isEmpty) {
+        headHasNumber = tk.any(_number.hasMatch);
+      } else if (headHasNumber && tk.length <= 2) {
+        // "L'Âge de glace 3 HD Ice Age" : "Ice Age" est le nom de la saga,
+        // pas celui de ce film.
+        continue;
+      }
+      out.add(k);
+    }
+    return out;
   }
 
   static bool _yearMatches(String? a, String? b) {
@@ -421,8 +498,10 @@ class CatalogIndex {
     for (final tk in targets) {
       for (final e in _moviesByFirst[tk.first] ?? const <_Entry<VodStream>>[]) {
         final ey = int.tryParse(e.year ?? '');
-        if (ey != null && (ey - y).abs() > 1) continue;
-        final sc = bestScore(tk, e.segments);
+        // "Wonder Woman 1984" : l'année fait partie du titre.
+        final yearInTitle = e.year != null && tk.last == e.year;
+        if (!yearInTitle && ey != null && (ey - y).abs() > 1) continue;
+        final sc = yearInTitle ? similarity(tk, [...e.tokens, e.year!]) : bestScore(tk, e.segments);
         if (sc >= 0.6) {
           scored.add((e, sc));
           if (sc > top) top = sc;

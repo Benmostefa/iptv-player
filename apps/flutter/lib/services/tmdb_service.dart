@@ -662,6 +662,17 @@ class TmdbService {
       });
       final results = data?['results'];
       if (results is! List || results.isEmpty) return null;
+      // Avec une année : le résultat sorti cette année-là (à un an près),
+      // pas le plus populaire ("Elephant" 2003 ≠ "Elephant Man" 1980).
+      final want = int.tryParse(year ?? '');
+      if (want != null) {
+        for (final r in results.take(10)) {
+          if (r is! Map) continue;
+          final d = '${r[isTv ? 'first_air_date' : 'release_date'] ?? ''}';
+          final ry = d.length >= 4 ? int.tryParse(d.substring(0, 4)) : null;
+          if (ry != null && (ry - want).abs() <= 1) return _itemFromJson(r, isTv: isTv);
+        }
+      }
       return _itemFromJson(results.first, isTv: isTv);
     }
 

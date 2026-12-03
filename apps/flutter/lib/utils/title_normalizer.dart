@@ -218,7 +218,7 @@ class TitleNormalizer {
 
     // Note ajoutée en fin de nom : "Deadpool 2 |Brad Pitt" → "Deadpool 2".
     // (Pas les préfixes "FR| Titre" : là, il n'y a pas d'espace avant "|".)
-    final note = RegExp(r'\s\|(?!\s)[^|]*$').firstMatch(s);
+    final note = RegExp(r'\s\|(?!\s)[^|]*\|?\s*$').firstMatch(s);
     if (note != null && RegExp(r'[A-Za-z]').hasMatch(s.substring(0, note.start))) {
       s = s.substring(0, note.start);
     }
