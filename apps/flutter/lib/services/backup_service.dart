@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/profile_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -30,9 +31,16 @@ class BackupService {
     'trakt_client_secret',
     'known_providers_v1',
     'subdl_api_key',
+    'profiles_v1',
   ];
 
   static AppDatabase get _db => getIt<AppDatabase>();
+
+  /// Abonnement d'ici, en gardant le profil d'origine ("~p123").
+  static String _withProfile(String playlistId, String stored) {
+    final i = stored.indexOf('~');
+    return i < 0 ? playlistId : '$playlistId${stored.substring(i)}';
+  }
 
   /// Crée le fichier de sauvegarde. Renvoie un message pour l'utilisateur,
   /// ou null si l'utilisateur a annulé.
@@ -143,6 +151,12 @@ class BackupService {
         if ((await FanartService.instance.getApiKey()) == null) {
           await FanartService.instance.setApiKey(v);
         }
+      } else if (k == 'profiles_v1' && v is String) {
+        // Profils : repris seulement s'il n'y en a pas encore ici.
+        if (!ProfileService.hasSeveral) {
+          await prefs.setString(k, v);
+          await ProfileService.reload();
+        }
       } else if ((k == 'trakt_client_id' || k == 'trakt_client_secret' || k == 'subdl_api_key') && v is String) {
         if ((prefs.getString(k) ?? '').isEmpty) await prefs.setString(k, v);
       } else if (k == 'omdb_api_key' && v is String) {
@@ -156,11 +170,11 @@ class BackupService {
     var favCount = 0;
     for (final raw in (data['favorites'] as List? ?? const [])) {
       try {
-        final fav = FavoritesData.fromJson(Map<String, dynamic>.from(raw as Map))
-            .copyWith(playlistId: playlist.id);
+        final src = FavoritesData.fromJson(Map<String, dynamic>.from(raw as Map));
+        final fav = src.copyWith(playlistId: _withProfile(playlist.id, src.playlistId));
         final exists = await (_db.select(_db.favorites)
               ..where((t) =>
-                  t.playlistId.equals(playlist.id) &
+                  t.playlistId.equals(fav.playlistId) &
                   t.streamId.equals(fav.streamId) &
                   t.contentType.equals(fav.contentType)))
             .getSingleOrNull();
@@ -174,10 +188,10 @@ class BackupService {
     var histCount = 0;
     for (final raw in (data['history'] as List? ?? const [])) {
       try {
-        final h = WatchHistoriesData.fromJson(Map<String, dynamic>.from(raw as Map))
-            .copyWith(playlistId: playlist.id);
+        final src = WatchHistoriesData.fromJson(Map<String, dynamic>.from(raw as Map));
+        final h = src.copyWith(playlistId: _withProfile(playlist.id, src.playlistId));
         final mine = await (_db.select(_db.watchHistories)
-              ..where((t) => t.playlistId.equals(playlist.id) & t.streamId.equals(h.streamId)))
+              ..where((t) => t.playlistId.equals(h.playlistId) & t.streamId.equals(h.streamId)))
             .getSingleOrNull();
         if (mine != null && !mine.lastWatched.isBefore(h.lastWatched)) continue;
         await _db.into(_db.watchHistories).insertOnConflictUpdate(h);

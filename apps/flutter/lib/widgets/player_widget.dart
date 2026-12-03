@@ -3,6 +3,7 @@ import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/repositories/user_preferences.dart';
 import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
@@ -48,8 +49,8 @@ class _PlayerWidgetState extends State<PlayerWidget>
   late StreamSubscription videoTrackSubscription;
   late StreamSubscription audioTrackSubscription;
   late StreamSubscription subtitleTrackSubscription;
-  late StreamSubscription contentItemIndexChangedSubscription;
-  late StreamSubscription _connectivitySubscription;
+  StreamSubscription? contentItemIndexChangedSubscription;
+  StreamSubscription? _connectivitySubscription;
 
   late Player _player;
   VideoController? _videoController;
@@ -128,9 +129,10 @@ class _PlayerWidgetState extends State<PlayerWidget>
     videoTrackSubscription.cancel();
     audioTrackSubscription.cancel();
     subtitleTrackSubscription.cancel();
-    contentItemIndexChangedSubscription.cancel();
-    _connectivitySubscription.cancel();
+    contentItemIndexChangedSubscription?.cancel();
+    _connectivitySubscription?.cancel();
     _errorHandler.reset();
+    ConnectionGuard.lastPlaybackEnd = DateTime.now();
     super.dispose();
   }
 
@@ -163,6 +165,13 @@ class _PlayerWidgetState extends State<PlayerWidget>
   }
 
   Future<void> _initializePlayer() async {
+    if (!mounted) return;
+
+    // Abonnement déjà en lecture ailleurs (limite d'écrans) : on prévient.
+    if (!await ConnectionGuard.confirm(context)) {
+      if (mounted) Navigator.of(context).maybePop();
+      return;
+    }
     if (!mounted) return;
 
     PlayerState.subtitleConfiguration = await getSubtitleConfiguration();

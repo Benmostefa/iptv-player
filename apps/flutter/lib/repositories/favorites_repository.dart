@@ -3,6 +3,7 @@ import 'package:another_iptv_player/models/content_type.dart';
 import 'package:another_iptv_player/models/favorite.dart';
 import 'package:another_iptv_player/models/playlist_content_model.dart';
 import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/services/service_locator.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
 import 'package:another_iptv_player/repositories/m3u_repository.dart';
@@ -16,8 +17,34 @@ class FavoritesRepository {
 
   FavoritesRepository();
 
+  // Chaque profil a ses favoris : enregistrés sous "abonnement~profil"
+  // (inchangé pour le profil principal), relus sous l'abonnement seul.
+  static String get _pid => ProfileService.scope(AppState.currentPlaylist!.id);
+
+  static Favorite _withPid(Favorite f, String pid) => Favorite(
+        id: f.id,
+        playlistId: pid,
+        contentType: f.contentType,
+        streamId: f.streamId,
+        episodeId: f.episodeId,
+        m3uItemId: f.m3uItemId,
+        name: f.name,
+        imagePath: f.imagePath,
+        createdAt: f.createdAt,
+        updatedAt: f.updatedAt,
+      );
+
+  /// Favoris du profil actif, tous abonnements confondus.
+  Future<List<Favorite>> _mine() async {
+    final all = await _database.getAllFavorites();
+    return [
+      for (final f in all)
+        if (ProfileService.isActive(f.playlistId)) _withPid(f, ProfileService.baseOf(f.playlistId)),
+    ];
+  }
+
   Future<void> addFavorite(ContentItem contentItem) async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
 
     final isAlreadyFavorite = await _database.isFavorite(
       playlistId,
@@ -50,7 +77,7 @@ class FavoritesRepository {
     ContentType contentType, {
     String? episodeId,
   }) async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
 
     final favorites = await _database.getFavoritesByPlaylist(playlistId);
     final favorite = favorites.firstWhere(
@@ -69,7 +96,7 @@ class FavoritesRepository {
     ContentType contentType, {
     String? episodeId,
   }) async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
     return await _database.isFavorite(
       playlistId,
       streamId,
@@ -80,7 +107,7 @@ class FavoritesRepository {
 
   Future<List<Favorite>> getAllFavorites() async {
     final playlistId = AppState.currentPlaylist!.id;
-    final all = await _database.getAllFavorites();
+    final all = await _mine();
 
     // Ceux de l'abonnement actuel d'abord, puis les plus récents.
     all.sort((a, b) {
@@ -123,12 +150,12 @@ class FavoritesRepository {
   }
 
   Future<int> getFavoriteCount() async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
     return await _database.getFavoriteCount(playlistId);
   }
 
   Future<int> getFavoriteCountByContentType(ContentType contentType) async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
     return await _database.getFavoriteCountByContentType(
       playlistId,
       contentType,
@@ -158,12 +185,12 @@ class FavoritesRepository {
   /// Vrai si ce contenu (ou une autre version du même film) est en favori,
   /// quel que soit l'abonnement avec lequel il a été ajouté.
   Future<bool> isFavoriteItem(ContentItem contentItem) async {
-    final all = await _database.getAllFavorites();
+    final all = await _mine();
     return all.any((f) => _matches(f, contentItem));
   }
 
   Future<bool> toggleFavorite(ContentItem contentItem) async {
-    final all = await _database.getAllFavorites();
+    final all = await _mine();
     final matches = all.where((f) => _matches(f, contentItem)).toList();
 
     if (matches.isNotEmpty) {
@@ -178,7 +205,7 @@ class FavoritesRepository {
 
   /// Supprime un favori et ses doublons (autres abonnements / versions).
   Future<void> removeFavoriteEntry(Favorite favorite) async {
-    final all = await _database.getAllFavorites();
+    final all = await _mine();
     for (final f in all) {
       final same = f.id == favorite.id ||
           (f.contentType == favorite.contentType &&
@@ -190,11 +217,11 @@ class FavoritesRepository {
   }
 
   Future<void> updateFavorite(Favorite favorite) async {
-    await _database.updateFavorite(favorite);
+    await _database.updateFavorite(_withPid(favorite, ProfileService.scope(favorite.playlistId)));
   }
 
   Future<void> clearAllFavorites() async {
-    final playlistId = AppState.currentPlaylist!.id;
+    final playlistId = _pid;
     final favorites = await _database.getFavoritesByPlaylist(playlistId);
 
     for (final favorite in favorites) {

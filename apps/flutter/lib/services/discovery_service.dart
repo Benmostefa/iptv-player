@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/profile_service.dart';
 import 'dart:async';
 
 import 'package:another_iptv_player/models/content_type.dart';
@@ -890,6 +891,8 @@ class TraktSync {
     _pulled = true;
     final playlist = AppState.currentPlaylist;
     if (playlist == null || !await TraktService.isConnected) return 0;
+    // Trakt = le compte de l'appareil : seulement pour le profil principal.
+    if (!ProfileService.active.value.isMain) return 0;
     final service = WatchHistoryService();
     final dismissed = await TraktService.dismissed();
     bool wasDismissed(String streamId, DateTime? pausedAt) {

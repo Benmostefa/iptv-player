@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/utils/app_brand.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/models/playlist_model.dart';
@@ -94,6 +95,7 @@ class TopNavBar extends StatelessWidget {
                 onPressed: onRefresh,
               ),
               const SizedBox(width: 8),
+              const ProfileSwitchButton(),
               ProfileButton(playlist: playlist, onRenewed: onRenewed),
               const SizedBox(width: 16),
             ],
@@ -135,6 +137,7 @@ class TopNavBar extends StatelessWidget {
                     icon: const Icon(Icons.search),
                     onPressed: onSearch,
                   ),
+                  const ProfileSwitchButton(),
                   ProfileButton(playlist: playlist, onRenewed: onRenewed, compact: true),
                   PopupMenuButton<String>(
                     tooltip: 'Plus',

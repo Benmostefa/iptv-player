@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/screens/profiles_screen.dart';
+import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/widgets/top_nav_bar.dart';
 import 'package:another_iptv_player/screens/xtream-codes/xtream_code_data_loader_screen.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
@@ -54,6 +56,16 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     checkForUpdatesOnce(context);
     // Mémorise le fournisseur (pour le choisir sans retaper le lien).
     if (widget.playlist.url != null) ProviderDirectory.rememberIfNew(widget.playlist.url!);
+    // « Qui regarde ? » au lancement, s'il y a plusieurs profils.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await ProfileService.load();
+      if (!mounted || !ProfileService.hasSeveral || ProfileService.pickedThisLaunch) return;
+      ProfileService.pickedThisLaunch = true;
+      await Navigator.of(context).push(MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const WhoIsWatchingScreen(atStartup: true),
+      ));
+    });
   }
 
   @override
@@ -98,7 +110,14 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         // Barre du haut (Films, Séries, TV, Favoris) sur PC comme sur téléphone.
-        return _buildDesktopLayout(context, controller, constraints);
+        // Changer de profil recharge les rangées (historique, favoris...).
+        return ValueListenableBuilder<Profile>(
+          valueListenable: ProfileService.active,
+          builder: (context, profile, _) => KeyedSubtree(
+            key: ValueKey('profile-${profile.id}'),
+            child: _buildDesktopLayout(context, controller, constraints),
+          ),
+        );
       },
     );
   }
