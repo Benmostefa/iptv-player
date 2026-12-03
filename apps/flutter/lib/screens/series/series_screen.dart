@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/actor_search_screen.dart';
 import 'package:another_iptv_player/utils/image_utils.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'dart:ui' show ImageFilter;
@@ -437,6 +438,11 @@ class _SeriesScreenState extends State<SeriesScreen> {
           runSpacing: 10,
           children: [
             if (_lastOpenedEpisode != null) _buildContinueWatchingButton(),
+            OutlinedButton.icon(
+              onPressed: _openTrailer,
+              icon: const Icon(Icons.smart_display_outlined),
+              label: const Text('Bande-annonce'),
+            ),
             FavoriteListButtons(item: widget.contentItem),
             TraktWatchlistButton(isTv: true, tmdbId: () async => _show?.id),
             IconButton.filledTonal(
@@ -781,7 +787,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          context.loc.season,
+          'Saisons',
           style: Theme.of(
             context,
           ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
@@ -807,7 +813,7 @@ class _SeriesScreenState extends State<SeriesScreen> {
           )
         else
           SizedBox(
-            height: 130,
+            height: 240,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               // Use validSeasons count
@@ -823,171 +829,233 @@ class _SeriesScreenState extends State<SeriesScreen> {
     );
   }
 
-  Widget _buildSeasonCard(SeasonsData season, int index) {
-    // FIX: Calculate the real count by filtering the full episodes list
-    // matching the current season number.
-    final int realEpisodeCount = episodes
-        .where((e) => e.season == season.seasonNumber)
-        .length;
+  Future<Map<int, String>>? _seasonPosters;
 
-    // NEW WAY (Only trust what we actually have)
-    final String displayCount = realEpisodeCount.toString();
-    return Container(
-      width: 200,
-      margin: const EdgeInsets.only(right: 12),
-      decoration: BoxDecoration(
-        color: Colors.grey.withOpacity(0.1),
+  Widget _buildSeasonCard(SeasonsData season, int index) {
+    final count = episodes.where((e) => e.season == season.seasonNumber).length;
+    final label = RegExp(r'^\s*\d+\s*$').hasMatch(season.name) || season.name.trim().isEmpty
+        ? 'Saison ${season.seasonNumber}'
+        : season.name;
+    if (_show != null) _seasonPosters ??= TmdbService.instance.seasonPosters(_show!.id);
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.withOpacity(0.2), width: 1),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            _showSeasonEpisodes(season);
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).primaryColor.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        Icons.play_circle_outline,
-                        size: 20,
-                        color: Theme.of(context).primaryColor,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        season.name,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  context.loc.episode_count(displayCount),
-                  style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
-                ),
-                if (season.airDate != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    season.airDate!,
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+        onTap: () => _showSeasonEpisodes(season),
+        child: SizedBox(
+          width: 140,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: FutureBuilder<Map<int, String>>(
+                    future: _seasonPosters,
+                    builder: (context, snap) {
+                      final url = snap.data?[season.seasonNumber] ?? _posterUrl;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (url != null)
+                            CachedNetworkImage(imageUrl: url, fit: BoxFit.cover, memCacheWidth: 300)
+                          else
+                            Container(color: Colors.white10),
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Color(0xDD000000)],
+                                stops: [0.55, 1.0],
+                              ),
+                            ),
+                          ),
+                          const Center(child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 40)),
+                          Positioned(
+                            left: 8,
+                            right: 8,
+                            bottom: 8,
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                ],
-              ],
-            ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text('$count épisode${count > 1 ? 's' : ''}', style: const TextStyle(color: Colors.grey, fontSize: 13)),
+            ],
           ),
         ),
       ),
     );
   }
 
+
+  Future<List<(int, String, String?, String?, int)>>? _castFuture;
+
+  static const _monthsFr = [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+  ];
+
+  static String? _frenchDate(String? raw) {
+    final d = DateTime.tryParse(raw ?? '');
+    if (d == null) return raw;
+    return '${d.day} ${_monthsFr[d.month - 1]} ${d.year}';
+  }
+
+  /// Infos utiles seulement (le résumé, le genre et l'année sont déjà en
+  /// haut) + la distribution avec photos.
   Widget _buildSeriesDetails() {
-    final details = <Map<String, dynamic>>[];
+    final first = _frenchDate(seriesInfo?.releaseDate ?? widget.contentItem.seriesStream?.releaseDate);
+    final rt = int.tryParse(
+      RegExp(r'\d+').firstMatch(seriesInfo?.episodeRunTime ?? widget.contentItem.seriesStream?.episodeRunTime ?? '')?.group(0) ?? '',
+    );
+    final castText = seriesInfo?.cast ?? widget.contentItem.seriesStream?.cast;
+    if (_show != null) _castFuture ??= TmdbService.instance.castOf(_show!.id, isTv: true);
 
-    // Açıklama
-    final plot = seriesInfo?.plot ?? widget.contentItem.seriesStream?.plot;
-    if (plot != null && plot.isNotEmpty) {
-      details.add({
-        'icon': Icons.description,
-        'title': context.loc.description,
-        'value': plot,
-      });
-    }
-
-    // Çıkış Tarihi
-    final releaseDate =
-        seriesInfo?.releaseDate ?? widget.contentItem.seriesStream?.releaseDate;
-    details.add({
-      'icon': Icons.calendar_today,
-      'title': context.loc.release_date,
-      'value': releaseDate ?? context.loc.not_found_in_category,
-    });
-
-    // Tür
-    final genre = seriesInfo?.genre ?? widget.contentItem.seriesStream?.genre;
-    if (genre != null && genre.isNotEmpty) {
-      details.add({
-        'icon': Icons.movie,
-        'title': context.loc.genre,
-        'value': genre,
-      });
-    }
-
-    // Oyuncular
-    final cast = seriesInfo?.cast ?? widget.contentItem.seriesStream?.cast;
-    if (cast != null && cast.isNotEmpty) {
-      details.add({
-        'icon': Icons.people,
-        'title': context.loc.cast,
-        'value': cast,
-      });
-    }
-
-    // Bölüm Süresi
-    final episodeRunTime =
-        seriesInfo?.episodeRunTime ??
-            widget.contentItem.seriesStream?.episodeRunTime;
-    if (episodeRunTime != null && episodeRunTime.isNotEmpty) {
-      details.add({
-        'icon': Icons.access_time,
-        'title': context.loc.episode_duration,
-        'value': '$episodeRunTime dakika',
-      });
-    }
-
-    // Kategori ID
-    final categoryId =
-        seriesInfo?.categoryId ?? widget.contentItem.seriesStream?.categoryId;
-    details.add({
-      'icon': Icons.category,
-      'title': context.loc.category_id,
-      'value': categoryId ?? context.loc.not_found_in_category,
-    });
-
-    // Dizi ID
-    final seriesIdValue =
-        seriesInfo?.seriesId ??
-            widget.contentItem.seriesStream?.seriesId.toString() ??
-            widget.contentItem.id.toString();
-    details.add({
-      'icon': Icons.tag,
-      'title': context.loc.series_id,
-      'value': seriesIdValue,
-    });
+    Widget info(IconData icon, String label, String value) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 20, color: Colors.white70),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                  Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ],
+          ),
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildTrailerCard(),
-        const SizedBox(height: 12),
-        ...details.map((detail) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: _buildDetailCard(
-            icon: detail['icon'],
-            title: detail['title'],
-            value: detail['value'],
-          ),
-        )).toList(),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            if (first != null && first.isNotEmpty) info(Icons.event, 'Première diffusion', first),
+            if (rt != null && rt > 0) info(Icons.schedule, 'Durée d\'un épisode', '$rt min'),
+            FutureBuilder<TvShowInfo?>(
+              future: _tvInfo,
+              builder: (context, snap) {
+                final st = snap.data?.status;
+                if (st == null) return const SizedBox.shrink();
+                final fr = switch (st) {
+                  'Running' => 'En cours',
+                  'Ended' => 'Terminée',
+                  'To Be Determined' => 'En attente',
+                  'In Development' => 'En préparation',
+                  _ => st,
+                };
+                return info(Icons.live_tv, 'Statut', fr);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        FutureBuilder<List<(int, String, String?, String?, int)>>(
+          future: _castFuture,
+          builder: (context, snap) {
+            final cast = snap.data ?? const [];
+            if (cast.isEmpty) {
+              if (castText == null || castText.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Distribution', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Text(castText, style: const TextStyle(height: 1.5)),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Distribution', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 170,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: cast.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 14),
+                    itemBuilder: (context, i) {
+                      final c = cast[i];
+                      return SizedBox(
+                        width: 104,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ActorFilmographyScreen(personId: c.$1, name: c.$2, photoUrl: c.$3),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              CircleAvatar(
+                                radius: 44,
+                                backgroundColor: Colors.white12,
+                                backgroundImage: c.$3 != null ? CachedNetworkImageProvider(c.$3!) : null,
+                                child: c.$3 == null ? const Icon(Icons.person, size: 36) : null,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(c.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                              if (c.$4 != null)
+                                Text(c.$4!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ],
     );
+  }
+
+  /// Bande-annonce : celle du fournisseur, sinon une recherche YouTube en VF.
+  Future<void> _openTrailer() async {
+    final key = seriesInfo?.youtubeTrailer;
+    final p = TitleNormalizer.parse(widget.contentItem.name);
+    final url = (key != null && key.isNotEmpty)
+        ? 'https://www.youtube.com/watch?v=$key'
+        : 'https://www.youtube.com/results?search_query=${Uri.encodeQueryComponent('${p.title} bande annonce VF')}';
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   void _showSeasonEpisodes(SeasonsData season) async {

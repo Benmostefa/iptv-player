@@ -26,6 +26,7 @@ import 'package:another_iptv_player/services/service_locator.dart';
 import 'package:another_iptv_player/services/trakt_service.dart';
 import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
+import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -52,6 +53,26 @@ class HomeFeed extends StatefulWidget {
 }
 
 class _HomeFeedState extends State<HomeFeed> {
+  /// Contenus en arabe (nom en écriture arabe, mention « AR », ou
+  /// catégorie arabe du fournisseur) : retirés de l'accueil.
+  static final _arabicScript = RegExp(r'[\u0600-\u06FF]');
+  static final _arabicCat = RegExp(
+    r'arab|\bar\b|عرب|egypt|égypt|maghreb|khaleej|ramadan|[\u0600-\u06FF]',
+    caseSensitive: false,
+  );
+  Set<String>? _arabicCatIds;
+
+  bool _isArabic(ContentItem i) {
+    _arabicCatIds ??= {
+      for (final c in widget.providerCategories)
+        if (_arabicCat.hasMatch(c.$2)) c.$1,
+    };
+    if (_arabicScript.hasMatch(i.name)) return true;
+    if (TitleNormalizer.parse(i.name).languages.contains('AR')) return true;
+    final cat = i.vodStream?.categoryId ?? i.seriesStream?.categoryId;
+    return cat != null && _arabicCatIds!.contains(cat);
+  }
+
   static final _heroRe = RegExp(r'h[ée]ro|marvel|\bdc\b|comics?', caseSensitive: false);
   static final _awardRe = RegExp(
     r'oscar|palme|cannes|c[ée]sar|golden|globe|emmy|r[ée]compens|award|prim[ée]',
@@ -231,7 +252,7 @@ class _HomeFeedState extends State<HomeFeed> {
             icon: Icons.fiber_new,
             onSeeAll: () => widget.onOpenFilter('__new__'),
             children: [
-              for (final item in (snap.data ?? const <ContentItem>[]).take(25))
+              for (final item in (snap.data ?? const <ContentItem>[]).where((i) => !_isArabic(i)).take(25))
                 PosterTile(item: item, width: rowPosterWidth(context)),
             ],
           ),

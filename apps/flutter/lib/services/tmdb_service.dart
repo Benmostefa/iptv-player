@@ -823,6 +823,22 @@ class TmdbService {
 
   final Map<String, String?> _logoCache = {};
 
+  /// Affiches des saisons d'une série : numéro de saison → image.
+  Future<Map<int, String>> seasonPosters(int tvId) async {
+    final data = await _get('/tv/$tvId', {'language': language});
+    final out = <int, String>{};
+    final seasons = data?['seasons'];
+    if (seasons is List) {
+      for (final s in seasons) {
+        if (s is! Map) continue;
+        final n = s['season_number'];
+        final img = _image(s['poster_path'], 'w342');
+        if (n is int && img != null) out[n] = img;
+      }
+    }
+    return out;
+  }
+
   /// Identifiant TVDB d'une série (pour Fanart.tv).
   Future<int?> tvdbIdOf(int id) async {
     final data = await _get('/tv/$id/external_ids', {});

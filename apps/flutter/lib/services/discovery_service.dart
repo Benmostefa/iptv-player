@@ -292,8 +292,19 @@ class DiscoveryService {
   }
 
   /// Listes de l'accueil : sans les films / séries en arabe (à ta demande).
-  static Future<List<DiscoveryEntry>> _available(Future<List<TmdbItem>> f) async =>
-      match((await f).where((t) => t.originalLanguage != 'ar').toList());
+  static Future<List<DiscoveryEntry>> _available(Future<List<TmdbItem>> f) async {
+    final out = await match((await f).where((t) => !isArabic(t)).toList());
+    // Le titre trouvé chez le fournisseur peut aussi être en arabe.
+    return out.where((e) => e.item == null || !_arabicScript.hasMatch(e.item!.name)).toList();
+  }
+
+  static final _arabicScript = RegExp(r'[\u0600-\u06FF]');
+
+  /// Film / série en arabe (langue d'origine ou titre en écriture arabe).
+  static bool isArabic(TmdbItem t) =>
+      t.originalLanguage == 'ar' ||
+      _arabicScript.hasMatch(t.title) ||
+      _arabicScript.hasMatch(t.originalTitle ?? '');
 
   /// « Dans le même style » pour la page d'un film ou d'une série.
   static Future<List<DiscoveryEntry>> similar(int tmdbId, {required bool isTv}) =>
@@ -321,7 +332,7 @@ class DiscoveryService {
   static Future<List<DiscoveryEntry>> topRated(bool isTv) => _available(
         _tmdb
             .fetchList('/${isTv ? 'tv' : 'movie'}/top_rated', pages: 5, isTv: isTv)
-            .then((l) => l.where((t) => t.originalLanguage != 'ar').toList()),
+            .then((l) => l.where((t) => !isArabic(t)).toList()),
       );
 
   /// Tous les films d'un personnage (Batman, Spider-Man...).
@@ -388,7 +399,7 @@ class DiscoveryService {
           );
     final today = DateTime.now().toIso8601String().substring(0, 10);
     final filtered = (isTv ? list : list.where((t) => (t.date ?? '').compareTo(today) >= 0).toList())
-        .where((t) => t.originalLanguage != 'ar')
+        .where((t) => !isArabic(t))
         .toList();
     if (!isTv) {
       filtered.sort((a, b) => (a.date ?? '').compareTo(b.date ?? ''));
@@ -761,7 +772,10 @@ class TraktSync {
 
   static Future<List<DiscoveryEntry>> _toEntries(List<TraktEntry> list, bool isTv) async {
     final items = await DiscoveryService.pool(list, 8, (TraktEntry e) => TmdbService.instance.itemById(e.tmdbId, isTv: isTv));
-    return DiscoveryService.match([for (final r in items) if (r != null) r.$1]);
+    return DiscoveryService.match([
+      for (final r in items)
+        if (r != null && !DiscoveryService.isArabic(r.$1)) r.$1,
+    ]);
   }
 
   static Future<List<DiscoveryEntry>> watchlist(bool isTv) async =>
