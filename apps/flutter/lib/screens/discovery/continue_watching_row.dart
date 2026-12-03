@@ -278,10 +278,15 @@ class _ResumeCardState extends State<_ResumeCard> {
                         ),
                       ),
                       // Menu : déjà vu / retirer (toujours visible au doigt).
-                      if (_hover || _touch)
-                        Positioned(
-                          top: 2,
-                          right: 2,
+                      // Toujours présent (seulement caché) : si le bouton
+                      // disparaissait quand la souris va sur le menu, le
+                      // choix « Retirer » n'était jamais pris en compte.
+                      Positioned(
+                        top: 2,
+                        right: 2,
+                        child: AnimatedOpacity(
+                          opacity: (_hover || _touch) ? 1 : 0,
+                          duration: const Duration(milliseconds: 150),
                           child: PopupMenuButton<String>(
                             tooltip: 'Options',
                             icon: Container(
@@ -306,6 +311,7 @@ class _ResumeCardState extends State<_ResumeCard> {
                                 ),
                               ),
                             ],
+                          ),
                           ),
                         ),
                       Positioned(
