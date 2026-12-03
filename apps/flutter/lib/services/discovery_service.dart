@@ -603,7 +603,8 @@ class DiscoveryService {
         isTv: award.isTv,
         year: e.tmdb.year,
       );
-      if (item != null && used.add(item.id)) {
+      // Même vérification par l'affiche : pas de fausse couverture.
+      if (item != null && await _posterCheck(item, e.tmdb) != false && used.add(item.id)) {
         out.add(DiscoveryEntry(e.tmdb, item));
       } else {
         out.add(e);
@@ -794,6 +795,13 @@ class TraktSync {
     final playlist = AppState.currentPlaylist;
     if (playlist == null || !await TraktService.isConnected) return 0;
     final service = WatchHistoryService();
+    final dismissed = await TraktService.dismissed();
+    bool wasDismissed(String streamId, DateTime? pausedAt) {
+      final t = dismissed[streamId];
+      if (t == null) return false;
+      // Retiré à la main : on ne le remet que s'il a été relancé après.
+      return pausedAt == null || pausedAt.millisecondsSinceEpoch <= t;
+    }
     var count = 0;
     for (final e in await TraktService.playback()) {
       try {
@@ -802,6 +810,7 @@ class TraktSync {
         final found = await DiscoveryService.match([r.$1]);
         if (found.isEmpty || found.first.item == null) continue;
         final item = found.first.item!;
+        if (wasDismissed(item.id, e.pausedAt)) continue;
         final local = await service.getWatchHistory(playlist.id, item.id);
         if (local != null && e.pausedAt != null && !local.lastWatched.isBefore(e.pausedAt!)) continue;
         final total = local?.totalDuration ?? Duration(minutes: r.$2 ?? 120);
@@ -837,6 +846,7 @@ class TraktSync {
         final eps = await db.getEpisodesBySeason(series.id, e.$2, playlist.id);
         final ep = eps.where((x) => x.episodeNum == e.$3).firstOrNullSafe;
         if (ep == null) continue; // série jamais ouverte sur cet appareil
+        if (wasDismissed(ep.episodeId, e.$5)) continue;
         final local = await service.getWatchHistory(playlist.id, ep.episodeId);
         if (local != null && e.$5 != null && !local.lastWatched.isBefore(e.$5!)) continue;
         final total = local?.totalDuration ?? const Duration(minutes: 45);

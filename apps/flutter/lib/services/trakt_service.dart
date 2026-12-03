@@ -211,13 +211,16 @@ class TraktService {
       final uri = Uri.parse('$_base$path');
       final res = await (method == 'POST'
               ? _client.post(uri, headers: headers, body: json.encode(body ?? {}))
-              : _client.get(uri, headers: headers))
+              : method == 'DELETE'
+                  ? _client.delete(uri, headers: headers)
+                  : _client.get(uri, headers: headers))
           .timeout(const Duration(seconds: 15));
       if (res.statusCode == 401) {
         await disconnect(); // connexion révoquée
         return null;
       }
-      if (res.statusCode < 200 || res.statusCode >= 300 || res.body.isEmpty) return null;
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      if (res.body.isEmpty) return const <String, dynamic>{}; // succès sans contenu
       return json.decode(utf8.decode(res.bodyBytes));
     } catch (_) {
       return null;
@@ -340,6 +343,59 @@ class TraktService {
       ));
     }
     return out;
+  }
+
+  // ---- Suppression -------------------------------------------------------
+
+  static const _kDismissed = 'trakt_dismissed_v1';
+
+  /// Titres retirés à la main de « Continuer la lecture » (streamId → date) :
+  /// Trakt ne doit pas les remettre au prochain lancement.
+  static Future<Map<String, int>> dismissed() async {
+    final p = await _prefs;
+    try {
+      return Map<String, int>.from(json.decode(p.getString(_kDismissed) ?? '{}') as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Appelé quand un film / épisode est retiré de l'historique.
+  static Future<void> onRemoved(WatchHistory h) async {
+    final p = await _prefs;
+    final map = await dismissed();
+    map[h.streamId] = DateTime.now().millisecondsSinceEpoch;
+    await p.setString(_kDismissed, json.encode(map));
+    if (!await isConnected) return;
+    // On efface aussi la position enregistrée chez Trakt.
+    try {
+      if (h.contentType == ContentType.vod) {
+        final tmdb = await _tmdbIdFor(h);
+        if (tmdb == null) return;
+        final list = await _api('GET', '/sync/playback/movies?limit=100');
+        if (list is! List) return;
+        for (final e in list) {
+          if (e is Map && ((e['movie'] as Map?)?['ids'] as Map?)?['tmdb'] == tmdb && e['id'] != null) {
+            await _api('DELETE', '/sync/playback/${e['id']}');
+          }
+        }
+      } else if (h.contentType == ContentType.series) {
+        final target = await _episodeTarget(h);
+        if (target == null) return;
+        final show = ((target['show'] as Map)['ids'] as Map)['tmdb'];
+        final ep = target['episode'] as Map;
+        final list = await _api('GET', '/sync/playback/episodes?limit=100');
+        if (list is! List) return;
+        for (final e in list) {
+          if (e is! Map) continue;
+          final sid = ((e['show'] as Map?)?['ids'] as Map?)?['tmdb'];
+          final epi = e['episode'] as Map?;
+          if (sid == show && epi?['season'] == ep['season'] && epi?['number'] == ep['number'] && e['id'] != null) {
+            await _api('DELETE', '/sync/playback/${e['id']}');
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   // ---- Lecture : récupération ---------------------------------------------

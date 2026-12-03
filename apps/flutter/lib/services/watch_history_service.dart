@@ -81,6 +81,9 @@ class WatchHistoryService {
   }
 
   Future<void> deleteWatchHistory(String playlistId, String streamId) async {
+    // Trakt ne doit pas remettre ce titre au prochain lancement.
+    final before = await getWatchHistory(playlistId, streamId);
+    if (before != null) TraktService.onRemoved(before);
     await (_database.delete(_database.watchHistories)..where(
           (tbl) =>
               tbl.playlistId.equals(playlistId) & tbl.streamId.equals(streamId),

@@ -263,7 +263,7 @@ class CatalogIndex {
         }
       }
     }
-    return best >= 0.5 ? bestItem : null;
+    return best >= 0.75 ? bestItem : null;
   }
 
   static ContentItem movieToItem(VodStream x) => ContentItem(
