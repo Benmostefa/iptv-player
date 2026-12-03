@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/match_report.dart';
 import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/services/backup_service.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
@@ -211,6 +212,21 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
             subtitle: Text(UpdateService.currentLabel),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => checkForUpdates(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.fact_check_outlined),
+            title: const Text('Rapport de reconnaissance des films'),
+            subtitle: const Text('Liste les films trouvés ou non (Oscars, sagas…) pour corriger les erreurs'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Préparation du rapport… (1 à 3 minutes)'), duration: Duration(seconds: 6)),
+              );
+              await _runBackup(context, () => MatchReport.build());
+            },
           ),
         ),
         const SizedBox(height: 10),

@@ -77,6 +77,9 @@ class DiscoveryService {
 
   static void clearCache() => _matchCache.clear();
 
+  /// Comment chaque film a été reconnu (pour le rapport de diagnostic).
+  static final Map<String, String> matchReason = {};
+
   static Future<ContentItem?> _matchOne(TmdbItem t) async {
     final key = '${t.isTv ? 'tv' : 'movie'}:${t.id}';
     if (_matchCache.containsKey(key)) return _matchCache[key];
@@ -93,6 +96,7 @@ class DiscoveryService {
       if (exact.isNotEmpty) {
         item = ContentGrouping.groupMovies(exact).first;
         if (t.vote > 0) rememberTmdbRating(item, t.vote);
+        matchReason[key] = 'identifiant TMDB du fournisseur';
         return _matchCache[key] = item;
       }
     }
@@ -124,14 +128,26 @@ class DiscoveryService {
         // La couverture du fournisseur vient de TMDB : on vérifie qu'elle
         // appartient bien à CE film (sinon : mauvais film, fausse couverture).
         final pc = await _posterCheck(c.$1, t);
-        if (pc == false) continue;
+        if (pc == false) {
+          matchReason['$key|refus|${c.$1.name}'] = 'couverture d\'un autre film';
+          continue;
+        }
         if (pc == true) {
           found.add(c.$1);
+          matchReason[key] = 'couverture identique';
           continue;
         }
         // Nom avec la bonne année : sûr. Sans année : petite vérification
         // (évite de confondre deux films du même titre, ex. "L'Odyssée").
-        if (c.$2 != null || await _sameMovie(c.$1, t, c.$3)) found.add(c.$1);
+        if (c.$2 != null) {
+          found.add(c.$1);
+          matchReason[key] ??= 'nom + année (score ${c.$3.toStringAsFixed(2)})';
+        } else if (await _sameMovie(c.$1, t, c.$3)) {
+          found.add(c.$1);
+          matchReason[key] ??= 'nom sans année, vérifié (score ${c.$3.toStringAsFixed(2)})';
+        } else {
+          matchReason['$key|refus|${c.$1.name}'] = 'nom sans année, non confirmé';
+        }
       }
       if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
     }

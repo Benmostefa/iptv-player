@@ -281,6 +281,43 @@ class CatalogIndex {
     return best >= 0.75 ? bestItem : null;
   }
 
+  /// Les [n] noms du fournisseur les plus proches (pour le rapport).
+  static Future<List<(String, double)>> nearest(List<String> titles, {bool isTv = false, int n = 3}) async {
+    await ensureLoaded();
+    final targets = [
+      for (final t in titles)
+        if (tokensOf(TitleNormalizer.normalizeKey(t)).isNotEmpty) tokensOf(TitleNormalizer.normalizeKey(t)),
+    ];
+    final scored = <(String, double)>[];
+    void add(String name, List<List<String>> seg) {
+      var best = 0.0;
+      for (final t in targets) {
+        final sc = bestScore(t, seg);
+        if (sc > best) best = sc;
+      }
+      if (best >= 0.3) scored.add((name, best));
+    }
+
+    if (isTv) {
+      for (final l in _series.values) {
+        for (final e in l) {
+          add(e.item.name, e.segments);
+        }
+      }
+    } else {
+      for (final l in _movies.values) {
+        for (final e in l) {
+          add(e.item.name, e.segments);
+        }
+      }
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return scored.take(n).toList();
+  }
+
+  static int get movieCount => _movieById.length;
+  static int get seriesCount => _seriesById.length;
+
   static ContentItem movieToItem(VodStream x) => ContentItem(
         x.streamId,
         x.name,
