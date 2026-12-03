@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'package:another_iptv_player/services/provider_tmdb_index.dart';
 import 'dart:convert';
 import 'package:drift/drift.dart' as drift;
 import 'package:http/http.dart' as http;
@@ -186,6 +187,8 @@ class IptvRepository {
 
       if (response.statusCode == 200) {
         final List<dynamic> jsonData = await _decodeList(response.body);
+        // Identifiants TMDB fournis par le fournisseur (reconnaissance exacte).
+        await ProviderTmdbIndex.ingest(_playlistId, jsonData, isTv: false);
         var vodStreams = jsonData
             .map((json) => VodStream.fromJson(json, _playlistId))
             .toList();
@@ -254,6 +257,7 @@ class IptvRepository {
 
       if (response.statusCode == 200) {
         final List<dynamic> jsonData = await _decodeList(response.body);
+        await ProviderTmdbIndex.ingest(_playlistId, jsonData, isTv: true);
         var series = jsonData
             .map((json) => SeriesStream.fromJson(json, _playlistId))
             .toList();

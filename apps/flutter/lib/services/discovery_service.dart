@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:another_iptv_player/models/content_type.dart';
 import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/services/trakt_service.dart';
+import 'package:another_iptv_player/services/provider_tmdb_index.dart';
 import 'package:another_iptv_player/services/tvmaze_service.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/database/database.dart';
@@ -81,10 +82,33 @@ class DiscoveryService {
     if (_matchCache.containsKey(key)) return _matchCache[key];
     final titles = [t.title, if (t.originalTitle != null) t.originalTitle!];
     ContentItem? item;
+
+    // 1. Identifiant TMDB donné par le fournisseur : correspondance exacte.
+    final exactIds = ProviderTmdbIndex.itemsFor(t.id, isTv: t.isTv);
+    if (exactIds.isNotEmpty) {
+      final exact = [
+        for (final id in exactIds)
+          if ((t.isTv ? CatalogIndex.seriesById(id) : CatalogIndex.movieById(id)) case final it?) it,
+      ];
+      if (exact.isNotEmpty) {
+        item = ContentGrouping.groupMovies(exact).first;
+        if (t.vote > 0) rememberTmdbRating(item, t.vote);
+        return _matchCache[key] = item;
+      }
+    }
+
+    // Un titre dont le fournisseur donne un AUTRE identifiant TMDB n'est
+    // jamais pris à la place (plus de fausse couverture).
+    bool otherFilm(ContentItem it) {
+      final known = ProviderTmdbIndex.tmdbOf(it.id, isTv: t.isTv);
+      return known != null && known != t.id;
+    }
+
     if (t.isTv) {
       final all = await CatalogIndex.findSeries(titles);
       final found = <ContentItem>[];
       for (final it in all) {
+        if (otherFilm(it)) continue;
         if (await _posterCheck(it, t) != false) found.add(it);
       }
       if (found.isNotEmpty) item = ContentGrouping.groupMovies(found).first;
@@ -96,6 +120,7 @@ class DiscoveryService {
       );
       final found = <ContentItem>[];
       for (final c in candidates) {
+        if (otherFilm(c.$1)) continue;
         // La couverture du fournisseur vient de TMDB : on vérifie qu'elle
         // appartient bien à CE film (sinon : mauvais film, fausse couverture).
         final pc = await _posterCheck(c.$1, t);
@@ -121,7 +146,11 @@ class DiscoveryService {
     List<TmdbItem> list, {
     bool keepMissing = false,
   }) async {
-    await Future.wait([CatalogIndex.ensureLoaded(), _loadVerified()]);
+    await Future.wait([
+      CatalogIndex.ensureLoaded(),
+      _loadVerified(),
+      if (AppState.currentPlaylist != null) ProviderTmdbIndex.ensureLoaded(AppState.currentPlaylist!.id),
+    ]);
     final items = await pool(list, 8, _matchOne);
     final out = <DiscoveryEntry>[];
     final seen = <String>{};
@@ -273,6 +302,8 @@ class DiscoveryService {
       }
       final data = info?['info'] is Map ? info!['info'] as Map : info;
       final tmdbId = int.tryParse('${data?['tmdb_id'] ?? ''}');
+      // On retient l'identifiant : la prochaine fois, correspondance exacte.
+      if (tmdbId != null && tmdbId > 0) ProviderTmdbIndex.learn(item.id, tmdbId, isTv: false);
       final release = '${data?['releasedate'] ?? data?['release_date'] ?? data?['year'] ?? ''}';
       final y = RegExp(r'(19|20)\d{2}').firstMatch(release)?.group(0);
       if (tmdbId != null && tmdbId > 0 && tmdbId == t.id) {

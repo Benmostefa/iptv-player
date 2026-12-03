@@ -48,6 +48,19 @@ class CatalogIndex {
   static Map<int, List<_Entry<VodStream>>> _moviesByYear = {};
   static Map<String, List<_Entry<VodStream>>> _moviesByFirst = {};
   static Map<String, List<_Entry<SeriesStream>>> _seriesByFirst = {};
+  static Map<String, VodStream> _movieById = {};
+  static Map<String, SeriesStream> _seriesById = {};
+
+  /// Film / série de l'abonnement par son identifiant chez le fournisseur.
+  static ContentItem? movieById(String id) {
+    final m = _movieById[id];
+    return m == null ? null : movieToItem(m);
+  }
+
+  static ContentItem? seriesById(String id) {
+    final s = _seriesById[id];
+    return s == null ? null : seriesToItem(s);
+  }
 
   /// Coupe "harry potter 1 ecole sorciers harry potter philosophers stone"
   /// en ["harry potter 1 ecole sorciers", "harry potter philosophers stone"].
@@ -172,6 +185,8 @@ class CatalogIndex {
       if (_playlistId == playlistId) {
         _movies = movieMap;
         _series = seriesMap;
+        _movieById = {for (final m in movies) m.streamId: m};
+        _seriesById = {for (final x in series) x.seriesId: x};
         _moviesByYear = {};
         _moviesByFirst = {};
         _seriesByFirst = {};
