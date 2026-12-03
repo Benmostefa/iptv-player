@@ -29,6 +29,7 @@ class BackupService {
     'trakt_client_id',
     'trakt_client_secret',
     'known_providers_v1',
+    'subdl_api_key',
   ];
 
   static AppDatabase get _db => getIt<AppDatabase>();
@@ -142,7 +143,7 @@ class BackupService {
         if ((await FanartService.instance.getApiKey()) == null) {
           await FanartService.instance.setApiKey(v);
         }
-      } else if ((k == 'trakt_client_id' || k == 'trakt_client_secret') && v is String) {
+      } else if ((k == 'trakt_client_id' || k == 'trakt_client_secret' || k == 'subdl_api_key') && v is String) {
         if ((prefs.getString(k) ?? '').isEmpty) await prefs.setString(k, v);
       } else if (k == 'omdb_api_key' && v is String) {
         if ((await OmdbService.instance.getApiKey()) == null) {

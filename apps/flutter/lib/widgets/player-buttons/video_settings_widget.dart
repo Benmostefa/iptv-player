@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/widgets/playback_extras_overlay.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
@@ -288,6 +290,19 @@ class _VideoSettingsOverlayState extends State<_VideoSettingsOverlay> {
                     }
                   },
                 ),
+                if (PlayerState.currentContent?.contentType != ContentType.liveStream) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                    onPressed: () {
+                      final ctx = Navigator.of(context, rootNavigator: true).context;
+                      widget.onClose();
+                      showOnlineSubtitleSearch(ctx);
+                    },
+                    icon: const Icon(Icons.travel_explore, size: 18),
+                    label: const Text('Chercher des sous-titres en ligne'),
+                  ),
+                ],
               ],
             ),
           ),

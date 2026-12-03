@@ -55,6 +55,7 @@ class CatalogIndex {
   static Map<String, List<_Entry<VodStream>>> _moviesByFirst = {};
   static Map<String, List<_Entry<SeriesStream>>> _seriesByFirst = {};
   static Map<String, VodStream> _movieById = {};
+  static Map<String, List<_Entry<VodStream>>> _moviesByGroup = {};
   static Map<String, SeriesStream> _seriesById = {};
 
   /// Film / série de l'abonnement par son identifiant chez le fournisseur.
@@ -168,7 +169,9 @@ class CatalogIndex {
         .where((t) => t.isNotEmpty && !_stopWords.contains(t))
         .map((t) => _roman[t] ?? _ordinals[t] ?? t)
         .toList();
-    // "Rocky V" = "Rocky 5" (seulement en dernier mot : "Batman v Superman").
+    // "Spectre - 007 Spectre" : "007" et les mots répétés ne comptent pas.
+    if (out.length > 1) out.removeWhere((t) => t == '007');
+        // "Rocky V" = "Rocky 5" (seulement en dernier mot : "Batman v Superman").
     if (out.length >= 2 && out.last == 'v') out[out.length - 1] = '5';
     return out;
   }
@@ -213,8 +216,12 @@ class CatalogIndex {
       final seriesKeys = await compute(_parseAll, series.map((s) => s.name).toList());
 
       final movieMap = <String, List<_Entry<VodStream>>>{};
+      final byGroup = <String, List<_Entry<VodStream>>>{};
       for (var i = 0; i < movies.length; i++) {
         final k = movieKeys[i];
+        if (k[4] != k[0]) {
+          byGroup.putIfAbsent(k[4], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0]));
+        }
         movieMap.putIfAbsent(k[0], () => []).add(_Entry(movies[i], k[1].isEmpty ? null : k[1], k[0], k[2].isEmpty ? const [] : k[2].split('\n'), k[3].isEmpty ? const [] : k[3].split('\n')));
       }
       final seriesMap = <String, List<_Entry<SeriesStream>>>{};
@@ -225,6 +232,7 @@ class CatalogIndex {
 
       if (_playlistId == playlistId) {
         _movies = movieMap;
+        _moviesByGroup = byGroup;
         _series = seriesMap;
         _movieById = {for (final m in movies) m.streamId: m};
         _seriesById = {for (final x in series) x.seriesId: x};
@@ -263,7 +271,7 @@ class CatalogIndex {
           .toSet()
           .join('\n');
       final strong = _strongParts(n).where((k) => k != p.key).toSet().join('\n');
-      return [p.key, p.year ?? '', parts, strong];
+      return [p.key, p.year ?? '', parts, strong, p.groupKey];
     }).toList();
   }
 
@@ -416,7 +424,12 @@ class CatalogIndex {
   static Future<List<ContentItem>> movieVersions(String rawName) async {
     await ensureLoaded();
     final p = TitleNormalizer.parse(rawName);
-    final entries = _movies[p.key] ?? const [];
+    // Même titre, qu'il soit suivi ou non du titre original.
+    final entries = <_Entry<VodStream>>{
+      ...?_movies[p.key],
+      ...?_movies[p.groupKey],
+      ...?_moviesByGroup[p.groupKey],
+    };
     final items = entries
         .where((e) => _yearMatches(p.year, e.year))
         .map((e) => movieToItem(e.item))
@@ -464,6 +477,10 @@ class CatalogIndex {
     }
 
     // 1. Même titre, même année (à un an près).
+    // Titre en écriture non latine (japonais, arabe...) : clé vide, ne
+    // correspond à rien (sinon "万引き家族" trouvait un film nommé "%").
+    titles = [for (final t in titles) if (TitleNormalizer.normalizeKey(t).isNotEmpty) t];
+    if (titles.isEmpty) return out;
     for (final t in titles) {
       final key = TitleNormalizer.normalizeKey(t);
       for (final e in _movies[key] ?? const <_Entry<VodStream>>[]) {
@@ -517,6 +534,7 @@ class CatalogIndex {
   /// Cherche une série par titre (et titre original).
   static Future<List<ContentItem>> findSeries(List<String> titles) async {
     await ensureLoaded();
+    titles = [for (final t in titles) if (TitleNormalizer.normalizeKey(t).isNotEmpty) t];
     final seen = <String>{};
     final out = <ContentItem>[];
     for (final t in titles) {

@@ -8,6 +8,7 @@ import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
 import 'package:another_iptv_player/utils/subtitle_configuration.dart';
 import 'package:another_iptv_player/widgets/video_widget.dart';
+import 'package:another_iptv_player/widgets/playback_extras_overlay.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
@@ -974,6 +975,14 @@ class _PlayerWidgetState extends State<PlayerWidget>
                 ),
                 style: IconButton.styleFrom(backgroundColor: Colors.black54),
               ),
+            ),
+
+          // Passer l'intro / épisode suivant + sous-titres en ligne.
+          if (widget.contentItem.contentType != ContentType.liveStream)
+            PlaybackExtrasOverlay(
+              player: _player,
+              initial: contentItem,
+              hasNext: () => _queue != null && _currentItemIndex < _queue!.length - 1,
             ),
 
           // Kanal listesi overlay - normal mod için

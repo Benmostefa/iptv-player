@@ -25,8 +25,14 @@ class ParsedTitle {
   /// Version HDR / Dolby Vision détectée.
   final bool hdr;
 
+  /// Clé pour regrouper les versions d'un même film : le titre avant le
+  /// titre original ajouté par le fournisseur ("Les Infiltrés (2006) The
+  /// Departed" et "Les Infiltrés (2006)" donnent la même clé).
+  final String groupKey;
+
   const ParsedTitle({
     required this.key,
+    required this.groupKey,
     required this.title,
     required this.year,
     required this.quality,
@@ -218,7 +224,7 @@ class TitleNormalizer {
 
     // Note ajoutée en fin de nom : "Deadpool 2 |Brad Pitt" → "Deadpool 2".
     // (Pas les préfixes "FR| Titre" : là, il n'y a pas d'espace avant "|".)
-    final note = RegExp(r'\s\|(?!\s)[^|]*\|?\s*$').firstMatch(s);
+    final note = RegExp(r'\s\|(?!\s)[^|]*(?:\|[^|]+)*\|?\s*$').firstMatch(s);
     if (note != null && RegExp(r'[A-Za-z]').hasMatch(s.substring(0, note.start))) {
       s = s.substring(0, note.start);
     }
@@ -256,8 +262,10 @@ class TitleNormalizer {
         .trim();
     if (title.isEmpty) title = raw.trim();
 
+    final key = normalizeKey(title);
     return ParsedTitle(
-      key: normalizeKey(title),
+      key: key,
+      groupKey: _headKey(raw) ?? key,
       title: title,
       year: year,
       quality: quality,
@@ -265,6 +273,27 @@ class TitleNormalizer {
       languages: languages,
       hdr: hdr,
     );
+  }
+
+  static final _headSplit = RegExp(
+    r'\(\s*(?:19|20)\d{2}[^)]*\)|\s+(?:4K|UHD|FHD|HD|SD|3D)(?=\s+\S)',
+    caseSensitive: false,
+  );
+
+  /// Titre placé avant l'année ou la qualité quand le fournisseur ajoute
+  /// ensuite le titre original : "Démineurs HD The Hurt Locker" → "demineurs".
+  static String? _headKey(String raw) {
+    var s = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceFirst(RegExp(r'^(?:\s*[\[|][^\]|]{1,12}[\]|])+\s*'), '');
+    final m = _headSplit.firstMatch(s);
+    if (m == null || m.start == 0) return null;
+    final rest = s.substring(m.end).replaceFirst(RegExp(r'\s\|.*$'), '').trim();
+    // Rien d'autre après ("Avatar (2009)") : la clé normale suffit.
+    if (rest.isEmpty || RegExp(r'^[:\-–,]').hasMatch(rest)) return null;
+    final head = normalizeKey(s.substring(0, m.start));
+    // "007 SD Meurs un autre jour" : un numéro seul n'est pas un titre.
+    if (!RegExp(r'[a-z]').hasMatch(head)) return null;
+    return head;
   }
 
   static bool _isPrefixToken(String token) {

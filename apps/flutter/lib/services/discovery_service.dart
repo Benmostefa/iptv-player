@@ -77,6 +77,16 @@ class DiscoveryService {
 
   static void clearCache() => _matchCache.clear();
 
+  static bool _articleClash(String tmdbTitle, String providerName) {
+    String? art(String key) {
+      final w = key.split(' ').first;
+      return (w == 'le' || w == 'la') ? w : null;
+    }
+    final a = art(TitleNormalizer.normalizeKey(tmdbTitle));
+    final b = art(TitleNormalizer.parse(providerName).key);
+    return a != null && b != null && a != b;
+  }
+
   /// Autres noms possibles donnés par une saga : "Rocky 5", "Shrek 3",
   /// "L'Âge de glace 5" (le fournisseur numérote souvent les suites).
   static final Map<String, List<String>> _altTitles = {};
@@ -133,6 +143,11 @@ class DiscoveryService {
       final found = <ContentItem>[];
       for (final c in candidates) {
         if (otherFilm(c.$1)) continue;
+        // "Le Pianiste" n'est pas "La Pianiste" (l'article compte ici).
+        if (_articleClash(t.title, c.$1.name)) {
+          matchReason['$key|refus|${c.$1.name}'] = 'article différent (le / la)';
+          continue;
+        }
         // Un nom en arabe n'est jamais pris pour un film non arabe.
         if (t.originalLanguage != 'ar' && _arabicScript.hasMatch(c.$1.name)) {
           matchReason['$key|refus|${c.$1.name}'] = 'nom en arabe';

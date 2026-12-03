@@ -24,19 +24,19 @@ class ContentGrouping {
     for (final item in items) {
       final p = TitleNormalizer.parse(item.name);
       if (p.year != null) {
-        yearsByKey.putIfAbsent(p.key, () => {}).add(p.year!);
+        yearsByKey.putIfAbsent(p.groupKey, () => {}).add(p.year!);
       }
     }
 
     for (final item in items) {
       final p = TitleNormalizer.parse(item.name);
-      var key = p.key;
+      var key = p.groupKey;
       if (p.year != null) {
-        key = '${p.key}|${p.year}';
+        key = '${p.groupKey}|${p.year}';
       } else {
-        final years = yearsByKey[p.key];
+        final years = yearsByKey[p.groupKey];
         if (years != null && years.length == 1) {
-          key = '${p.key}|${years.first}';
+          key = '${p.groupKey}|${years.first}';
         }
       }
       if (!groups.containsKey(key)) {
@@ -60,13 +60,13 @@ class ContentGrouping {
     final parsed = names.map(TitleNormalizer.parse).toList();
     final yearsByKey = <String, Set<String>>{};
     for (final p in parsed) {
-      if (p.year != null) yearsByKey.putIfAbsent(p.key, () => {}).add(p.year!);
+      if (p.year != null) yearsByKey.putIfAbsent(p.groupKey, () => {}).add(p.year!);
     }
     return parsed.map((p) {
-      if (p.year != null) return '${p.key}|${p.year}';
-      final years = yearsByKey[p.key];
-      if (years != null && years.length == 1) return '${p.key}|${years.first}';
-      return p.key;
+      if (p.year != null) return '${p.groupKey}|${p.year}';
+      final years = yearsByKey[p.groupKey];
+      if (years != null && years.length == 1) return '${p.groupKey}|${years.first}';
+      return p.groupKey;
     }).toList();
   }
 
@@ -115,7 +115,7 @@ class ContentGrouping {
   static bool isSameWork(String reference, String candidate) {
     final a = TitleNormalizer.parse(reference);
     final b = TitleNormalizer.parse(candidate);
-    if (a.key != b.key || a.key.isEmpty) return false;
+    if (a.groupKey != b.groupKey || a.groupKey.isEmpty) return false;
     if (a.year != null && b.year != null && a.year != b.year) return false;
     return true;
   }
