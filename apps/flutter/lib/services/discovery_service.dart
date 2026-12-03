@@ -77,8 +77,6 @@ class DiscoveryService {
 
   static void clearCache() => _matchCache.clear();
 
-  static final _arabicScript = RegExp(r'[\u0600-\u06FF]');
-
   /// Autres noms possibles donnés par une saga : "Rocky 5", "Shrek 3",
   /// "L'Âge de glace 5" (le fournisseur numérote souvent les suites).
   static final Map<String, List<String>> _altTitles = {};
@@ -593,7 +591,7 @@ class DiscoveryService {
     final today = DateTime.now().toIso8601String().substring(0, 10);
     for (var i = 1; i < list.length; i++) {
       final t = list[i];
-      if ((t.date ?? '9999') > today) continue;
+      if ((t.date ?? '9999').compareTo(today) > 0) continue;
       _altTitles['movie:${t.id}'] = ['$base ${i + 1}'];
     }
   }
