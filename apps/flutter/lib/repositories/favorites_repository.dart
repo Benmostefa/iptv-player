@@ -304,6 +304,11 @@ class FavoritesRepository {
               favorite.streamId,
               AppState.currentPlaylist!.id,
             );
+            if (movie == null) {
+              await CatalogIndex.ensureLoaded();
+              final indexed = CatalogIndex.movieById(favorite.streamId);
+              if (indexed != null) return indexed;
+            }
 
             if (movie != null) {
               return ContentItem(
@@ -319,10 +324,14 @@ class FavoritesRepository {
             }
             break;
           case ContentType.series:
+            // Catalogue local d'abord (marche sans recharger le fournisseur).
+            await CatalogIndex.ensureLoaded();
+            final indexed = CatalogIndex.seriesById(favorite.streamId);
+            if (indexed != null) return indexed;
             final series = await repository.getSeries(categoryId: '');
-            final seriesStream = series?.firstWhere(
-              (serie) => serie.seriesId == favorite.streamId,
-            );
+            final seriesStream = series
+                ?.where((serie) => serie.seriesId == favorite.streamId)
+                .firstOrNull;
             if (seriesStream != null) {
               return ContentItem(
                 seriesStream.seriesId,

@@ -38,7 +38,13 @@ class FavoritesController extends ChangeNotifier {
       _favorites.clear();
       notifyListeners();
       
-      _favorites = await _repository.getAllFavorites();
+      try {
+        _favorites = await _repository.getAllFavorites();
+      } catch (_) {
+        // Au lancement, l'abonnement peut ne pas être prêt : on réessaie.
+        await Future.delayed(const Duration(seconds: 2));
+        _favorites = await _repository.getAllFavorites();
+      }
       print('FavoritesController: ${_favorites.length} favori yüklendi');
       notifyListeners();
     } catch (e) {
