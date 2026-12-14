@@ -76,6 +76,7 @@ class LiveTvScreen extends StatefulWidget {
   static const _kPinned = 'pinned_bouquets_v2';
   static const _kHiddenCountries = 'hidden_countries_v1';
   static const _kQuality = 'live_quality_v1';
+  static const _kQualityPerChannel = 'live_quality_per_channel_v1';
 
   @override
   State<LiveTvScreen> createState() => _LiveTvScreenState();
@@ -114,6 +115,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final Map<String, List<LiveVariant>> _variants = {};
   final Map<String, String> _repOf = {};
   String _qualityPref = '';
+
+  /// Qualité choisie pour chaque chaîne : on ne la redemande plus.
+  Map<String, String> _qualityByChannel = {};
+
+  /// Barre de la chaîne en cours (en bas) : logo, programme, qualités.
+  bool _info = false;
+  bool _infoFocus = false;
+  int _infoQ = 0;
+  Timer? _infoTimer;
   LiveStream? _qualityFor;
   int _qIndex = 0;
 
@@ -202,6 +212,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     LiveTvScreen._open--;
     TvData.logosReady.removeListener(_onLogos);
     _selEpgTimer?.cancel();
+    _infoTimer?.cancel();
     if (LiveTvScreen.remotePlay == playFromRemote) LiveTvScreen.remotePlay = null;
     ConnectionGuard.lastPlaybackEnd = DateTime.now();
     WakelockPlus.disable();
@@ -260,6 +271,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
       _hiddenCountries = (prefs.getStringList(LiveTvScreen._kHiddenCountries) ?? const []).toSet();
       _qualityPref = prefs.getString(LiveTvScreen._kQuality) ?? '';
+      try {
+        _qualityByChannel = Map<String, String>.from(
+            json.decode(prefs.getString(LiveTvScreen._kQualityPerChannel) ?? '{}') as Map);
+      } catch (_) {}
       final cats = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const <Category>[];
       _bouquets = LiveGrouping.bouquets(cats);
       final seen = <String>{};
@@ -399,7 +414,54 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   LiveStream _pick(LiveStream rep) {
     final v = _variants[_repOf[rep.streamId] ?? rep.streamId];
     if (v == null || v.isEmpty) return rep;
-    return (v.where((x) => x.quality == _qualityPref).firstOrNull ?? v.first).stream;
+    // 1. qualité choisie pour cette chaîne, 2. dernière qualité choisie,
+    // 3. la meilleure disponible (si la chaîne n'a pas la 4K, etc.).
+    final own = _qualityByChannel[_channelKey(rep)];
+    return (v.where((x) => x.quality == own).firstOrNull ??
+            v.where((x) => x.quality == _qualityPref).firstOrNull ??
+            v.first)
+        .stream;
+  }
+
+  String _channelKey(LiveStream l) {
+    final c = LiveGrouping.clean(l.name).toLowerCase();
+    return c.isEmpty ? l.streamId : c;
+  }
+
+  /// Affiche la barre de la chaîne (elle se cache seule après un moment).
+  void _showInfo({bool focus = false}) {
+    final cur = _playing;
+    if (cur == null) return;
+    final v = _variantsOf(cur);
+    _infoTimer?.cancel();
+    final wasShown = _info;
+    setState(() {
+      _info = true;
+      _infoFocus = focus;
+      if (!wasShown) {
+        _infoQ = v.indexWhere((x) => x.stream.streamId == cur.streamId).clamp(0, v.isEmpty ? 0 : v.length - 1);
+      }
+    });
+    _infoTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && _panel == _Panel.none) setState(() => _info = _infoFocus = false);
+    });
+  }
+
+  /// Changer la qualité depuis la barre de la chaîne.
+  Future<void> _switchQuality(LiveVariant v) async {
+    final cur = _playing;
+    if (cur == null || v.stream.streamId == cur.streamId) return;
+    await _rememberQuality(v, cur);
+    await _play(v.stream, bouquet: _playingBouquet ?? 'fav', list: _playingList, exact: true);
+    _showInfo(focus: _infoFocus);
+  }
+
+  Future<void> _rememberQuality(LiveVariant v, LiveStream channel) async {
+    _qualityPref = v.quality;
+    _qualityByChannel[_channelKey(channel)] = v.quality;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(LiveTvScreen._kQuality, v.quality);
+    await prefs.setString(LiveTvScreen._kQualityPerChannel, json.encode(_qualityByChannel));
   }
 
   List<LiveVariant> _variantsOf(LiveStream l) => _variants[_repOf[l.streamId] ?? l.streamId] ?? const [];
@@ -827,7 +889,33 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     switch (_panel) {
       case _Panel.none:
-        if (_ok.contains(k) || k == LogicalKeyboardKey.arrowLeft || menu) {
+        // Barre de la chaîne sélectionnée : ◀ ▶ qualité, OK applique.
+        if (_info && _infoFocus) {
+          final v = _variantsOf(_playing!);
+          if ((k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) && v.length > 1) {
+            setState(() => _infoQ = (_infoQ + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, v.length - 1));
+            _showInfo(focus: true);
+            return true;
+          } else if (_ok.contains(k)) {
+            if (v.length > 1 && _infoQ < v.length) _switchQuality(v[_infoQ]);
+            return true;
+          } else if (back || k == LogicalKeyboardKey.arrowDown) {
+            setState(() => _info = _infoFocus = false);
+            return true;
+          } else if (k == LogicalKeyboardKey.arrowUp) {
+            setState(() => _infoFocus = false);
+            _openBouquets();
+            return true;
+          }
+        }
+        if (_ok.contains(k)) {
+          // OK : la barre de la chaîne (qualité, programme) + les bouquets.
+          if (_playing != null) {
+            _showInfo(focus: true);
+          } else {
+            _openBouquets();
+          }
+        } else if (k == LogicalKeyboardKey.arrowLeft || menu) {
           _openBouquets();
         } else if (k == LogicalKeyboardKey.arrowRight) {
           _openStrip(_playingBouquet ?? 'fav');
@@ -931,7 +1019,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   /// OK sur une chaîne : plusieurs qualités → on choisit, sinon on lance.
   void _openChannel(LiveStream rep) {
     final v = _variantsOf(rep);
-    if (v.length > 1) {
+    // Qualité déjà choisie pour cette chaîne : on lance directement.
+    if (v.length > 1 && !_qualityByChannel.containsKey(_channelKey(rep))) {
       var i = v.indexWhere((x) => x.quality == _qualityPref);
       setState(() {
         _qualityFor = rep;
@@ -944,14 +1033,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _chooseQuality(LiveVariant v) async {
-    _qualityPref = v.quality;
+    final channel = _qualityFor ?? v.stream;
     setState(() {
       _qualityFor = null;
       _panel = _Panel.none;
     });
+    await _rememberQuality(v, channel);
     await _play(v.stream, bouquet: _stripBouquet ?? 'fav', list: _strip, exact: true);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(LiveTvScreen._kQuality, v.quality);
   }
 
   /// Télécommande du téléphone.
@@ -1345,6 +1433,138 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
+  /// Barre de la chaîne en cours : logo, nom, programme, qualités.
+  Widget _buildInfoBar(BuildContext context, Size size) {
+    final l = _playing!;
+    final v = _variantsOf(l);
+    final left = _panel == _Panel.bouquets ? 24 + _sideWidth(context) + 16 : 24.0;
+    final name = LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name);
+    final rep = _repOf[l.streamId] ?? l.streamId;
+    final num = _playingList.indexWhere((x) => x.streamId == rep);
+    final fav = _favorites.any((f) => (_repOf[f.streamId] ?? f.streamId) == rep);
+    return Positioned(
+      left: left,
+      right: 24,
+      bottom: 28,
+      child: MouseRegion(
+        onEnter: (_) => _infoTimer?.cancel(),
+        child: _glass(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 96,
+                  height: 72,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+                  child: _logo(l.streamIcon, 64, l.name),
+                ),
+                const SizedBox(width: 18),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          if (num >= 0)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 10),
+                              child: Text('${num + 1}', style: const TextStyle(color: Colors.white54, fontSize: 20)),
+                            ),
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          if (fav) const Padding(padding: EdgeInsets.only(left: 8), child: Icon(Icons.star, color: Colors.amber, size: 20)),
+                          const SizedBox(width: 12),
+                          Text(_time, style: const TextStyle(color: Colors.white70, fontSize: 16)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _replayTitle != null
+                            ? 'Replay : $_replayTitle'
+                            : (_epgNow == null ? _bouquetName(_playingBouquet) : 'En ce moment : $_epgNow'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      if (_epgNext != null && _replayTitle == null)
+                        Text(
+                          'Ensuite : $_epgNext',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white60, fontSize: 13),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Qualités : la version en cours est en blanc.
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      v.length > 1 ? 'Qualité' : 'Qualité unique',
+                      style: const TextStyle(color: Colors.white54, fontSize: 11),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var j = 0; j < v.length; j++)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: GestureDetector(
+                              onTap: () {
+                                setState(() => _infoQ = j);
+                                _switchQuality(v[j]);
+                              },
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 120),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: v[j].stream.streamId == l.streamId
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: _infoFocus && j == _infoQ ? Colors.amber : Colors.transparent,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    v[j].quality.isEmpty ? 'Standard' : v[j].quality,
+                                    style: TextStyle(
+                                      color: v[j].stream.streamId == l.streamId ? Colors.black : Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Choix de la qualité au-dessus des chaînes.
   Widget _buildQualityPicker(BuildContext context) {
     final rep = _qualityFor!;
@@ -1732,7 +1952,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: GestureDetector(
             // Téléphone / PC : toucher l'image ouvre les bouquets,
             // double-clic = plein écran.
-            onTap: () => _panel == _Panel.none ? _openBouquets() : setState(() => _panel = _Panel.none),
+            onTap: () {
+              if (_panel == _Panel.none) {
+                _showInfo();
+                _openBouquets();
+              } else {
+                setState(() {
+                  _panel = _Panel.none;
+                  _info = _infoFocus = false;
+                });
+              }
+            },
             onDoubleTap: _desktop ? _toggleFullscreen : null,
             // Toute la place disponible : sans « expand », la pile pouvait
             // prendre une taille nulle et tout disparaissait (écran noir).
@@ -1787,6 +2017,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
                 if (_panel == _Panel.channels && _qualityFor != null) _buildQualityPicker(context),
+                if (_info && _panel != _Panel.channels && _playing != null) _buildInfoBar(context, size),
                 if (_desktop) _buildMouseBar(),
               ],
             ),
