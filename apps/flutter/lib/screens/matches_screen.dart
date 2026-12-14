@@ -16,7 +16,7 @@ class MatchesScreen extends StatefulWidget {
 
 class _MatchesScreenState extends State<MatchesScreen> {
   List<SportEvent>? _events;
-  Map<SportEvent, LiveStream> _channels = const {};
+  Map<SportEvent, List<LiveStream>> _channels = const {};
   bool _searching = true;
   String _sport = 'Tous';
 
@@ -49,7 +49,9 @@ class _MatchesScreenState extends State<MatchesScreen> {
     final ev = await TvData.sportToday();
     if (!mounted) return;
     setState(() => _events = ev);
-    final ch = await TvData.channelsForMatches(ev, widget.sportChannels);
+    final now = DateTime.now();
+    final today = ev.where((e) => e.time != null && e.time!.day == now.day && e.time!.month == now.month).toList();
+    final ch = await TvData.channelsForMatches(today, widget.sportChannels);
     if (!mounted) return;
     setState(() {
       _channels = ch;
@@ -81,8 +83,22 @@ class _MatchesScreenState extends State<MatchesScreen> {
   @override
   Widget build(BuildContext context) {
     final events = (_events ?? const <SportEvent>[]).where((e) => _sport == 'Tous' || e.sport == _sport).toList();
-    final live = events.where((e) => e.isLive).toList();
-    final later = events.where((e) => !e.isLive).toList();
+    final now = DateTime.now();
+    bool isToday(SportEvent e) => e.time == null || (e.time!.year == now.year && e.time!.month == now.month && e.time!.day == now.day);
+    final today = events.where(isToday).toList();
+    final live = today.where((e) => e.isLive).toList();
+    final soon = today.where((e) => !e.isLive && !e.isFinished).toList();
+    final done = today.where((e) => e.isFinished).toList().reversed.toList();
+    final week = <String, List<SportEvent>>{};
+    for (final e in events.where((e) => !isToday(e))) {
+      week.putIfAbsent(_dayLabel(e.time!), () => []).add(e);
+    }
+    var first = true;
+    Widget row(SportEvent e) {
+      final w = _matchRow(e, autofocus: first);
+      first = false;
+      return w;
+    }
     return Scaffold(
       backgroundColor: const Color(0xFF0B0E14),
       body: Stack(
@@ -166,10 +182,22 @@ class _MatchesScreenState extends State<MatchesScreen> {
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
                               children: [
+                                _dayTitle('Aujourd\'hui'),
                                 if (live.isNotEmpty) _section('EN DIRECT', Colors.redAccent),
-                                for (var i = 0; i < live.length; i++) _matchRow(live[i], autofocus: i == 0),
-                                if (later.isNotEmpty) _section('AUJOURD\'HUI', Colors.white70),
-                                for (var i = 0; i < later.length; i++) _matchRow(later[i], autofocus: live.isEmpty && i == 0),
+                                for (final e in live) row(e),
+                                if (soon.isNotEmpty) _section('PROCHAINEMENT', const Color(0xFFB9F35A)),
+                                for (final e in soon) row(e),
+                                if (done.isNotEmpty) _section('TERMINÉS', Colors.white54),
+                                for (final e in done) row(e),
+                                if (today.isEmpty)
+                                  const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: Text('Pas de match aujourd\'hui.', style: TextStyle(color: Colors.white54)),
+                                  ),
+                                for (final day in week.entries) ...[
+                                  _dayTitle(day.key),
+                                  for (final e in day.value) row(e),
+                                ],
                               ],
                             ),
                 ),
@@ -179,6 +207,80 @@ class _MatchesScreenState extends State<MatchesScreen> {
         ],
       ),
     );
+  }
+
+  static const _jours = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+  static const _mois = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre',
+      'octobre', 'novembre', 'décembre'];
+
+  String _dayLabel(DateTime d) {
+    final n = DateTime.now();
+    final tomorrow = DateTime(n.year, n.month, n.day + 1);
+    if (d.year == tomorrow.year && d.month == tomorrow.month && d.day == tomorrow.day) return 'Demain';
+    return '${_jours[d.weekday - 1][0].toUpperCase()}${_jours[d.weekday - 1].substring(1)} ${d.day} ${_mois[d.month - 1]}';
+  }
+
+  Widget _dayTitle(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 22, 4, 4),
+        child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+      );
+
+  /// Clic sur un match : les chaînes qui le diffusent.
+  Future<void> _openMatch(SportEvent e) async {
+    final list = _channels[e] ?? const <LiveStream>[];
+    final choice = await showDialog<Object>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: const Color(0xFF161A22),
+        title: Text(e.home.isNotEmpty ? '${e.home}  –  ${e.away}' : e.name, style: const TextStyle(color: Colors.white)),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${e.league}  ·  ${_hm(e.time)} – ${_hm(e.end)}',
+                style: const TextStyle(color: Colors.white60),
+              ),
+              const SizedBox(height: 14),
+              if (list.isEmpty)
+                Text(
+                  _searching
+                      ? 'Recherche des chaînes en cours…'
+                      : 'Aucune chaîne trouvée dans le guide pour ce match (le guide ne couvre que la journée).',
+                  style: const TextStyle(color: Colors.white70),
+                )
+              else ...[
+                const Text('Diffusé sur :', style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 6),
+                for (var i = 0; i < list.length; i++)
+                  ListTile(
+                    autofocus: i == 0,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: SizedBox(
+                      width: 52,
+                      height: 34,
+                      child: list[i].streamIcon.isEmpty
+                          ? const Icon(Icons.live_tv, color: Colors.white54)
+                          : CachedNetworkImage(imageUrl: list[i].streamIcon, fit: BoxFit.contain),
+                    ),
+                    title: Text(LiveGrouping.clean(list[i].name), style: const TextStyle(color: Colors.white)),
+                    trailing: const Icon(Icons.play_circle_fill, color: Color(0xFFB9F35A)),
+                    onTap: () => Navigator.pop(d, list[i]),
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, 'sport'), child: const Text('Voir toutes les chaînes Sport')),
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Fermer')),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    Navigator.pop(context, choice);
   }
 
   Widget _section(String t, Color c) => Padding(
@@ -193,9 +295,11 @@ class _MatchesScreenState extends State<MatchesScreen> {
       );
 
   Widget _matchRow(SportEvent e, {bool autofocus = false}) {
-    final ch = _channels[e];
+    final chs = _channels[e] ?? const <LiveStream>[];
+    final ch = chs.isEmpty ? null : chs.first;
     final hasTeams = e.home.isNotEmpty && e.away.isNotEmpty;
-    final score = e.homeScore != null && e.awayScore != null ? '${e.homeScore} - ${e.awayScore}' : null;
+    // À venir : 0 - 0 ; en direct / terminé : le score.
+    final score = e.homeScore != null && e.awayScore != null ? '${e.homeScore} - ${e.awayScore}' : '0 - 0';
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -205,7 +309,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
           autofocus: autofocus,
           borderRadius: BorderRadius.circular(18),
           focusColor: Colors.white.withValues(alpha: 0.14),
-          onTap: ch == null ? null : () => Navigator.pop(context, ch),
+          onTap: () => _openMatch(e),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
             child: Row(
@@ -225,6 +329,8 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         ),
                       Text(_hm(e.time),
                           style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)),
+                      Text(e.isFinished ? 'Terminé' : 'fin ${_hm(e.end)}',
+                          style: const TextStyle(color: Colors.white38, fontSize: 11)),
                     ],
                   ),
                 ),
@@ -253,10 +359,12 @@ class _MatchesScreenState extends State<MatchesScreen> {
                               width: 78,
                               alignment: Alignment.center,
                               child: Text(
-                                score ?? 'VS',
+                                score,
                                 style: TextStyle(
-                                  color: score != null ? Colors.white : Colors.white54,
-                                  fontSize: score != null ? 22 : 15,
+                                  color: e.isLive
+                                      ? Colors.redAccent
+                                      : (e.isFinished ? Colors.white : Colors.white54),
+                                  fontSize: 22,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -309,7 +417,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                LiveGrouping.clean(ch.name),
+                                chs.length > 1 ? '${LiveGrouping.clean(ch.name)} +${chs.length - 1}' : LiveGrouping.clean(ch.name),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(color: Color(0xFFB9F35A), fontWeight: FontWeight.w700),
@@ -320,7 +428,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
                         )
                       else
                         Text(
-                          _searching ? 'Recherche de la chaîne…' : 'Chaîne non trouvée dans le guide',
+                          _searching ? 'Recherche de la chaîne…' : 'Clique pour voir les chaînes',
                           style: const TextStyle(color: Colors.white38, fontSize: 12),
                         ),
                     ],

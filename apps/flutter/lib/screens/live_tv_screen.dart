@@ -99,6 +99,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Set<String> _hiddenCountries = {};
   List<String> _countries = const [];
   int _flagIndex = 0;
+  int _actionIndex = 0;
+
+  /// Lignes fixes en haut de la barre (drapeaux, thèmes, raccourcis).
+  static const _fixed = {'flags', 'themes', 'actions'};
+  int get _headerCount => _entries.where((e) => _fixed.contains(e.id)).length;
   String? _themeFilter;
   int _themeIndex = 0;
 
@@ -686,11 +691,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     return [
       if (_countries.length > 1) const _Entry('flags', 'Pays'),
       if (_themes.length > 1) const _Entry('themes', 'Thèmes'),
-      const _Entry('fav', 'Chaînes favorites', icon: Icons.star_rounded),
+      // Favoris, programme, matchs : boutons fixes en haut.
+      const _Entry('actions', 'Raccourcis'),
       // Favoris par thème (Sport, Cinéma, Info…).
-      for (final t in _favThemes) _Entry('fav:${t.$1}', '   ${t.$2} (${t.$4})', icon: t.$3),
-      const _Entry('guide', 'Guide des programmes', icon: Icons.calendar_month),
-      const _Entry('sport', 'Matchs du jour', icon: Icons.emoji_events),
+      for (final t in _favThemes) _Entry('fav:${t.$1}', 'Favoris · ${t.$2} (${t.$4})', icon: t.$3),
       for (final b in pinned) entry(b, pinned: true),
       if (_themeFilter == null)
         _Entry('more', _showAll ? 'Masquer les autres bouquets' : 'Tous les bouquets (${rest.length})',
@@ -827,6 +831,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   void _openBouquets({bool autoClose = true}) {
     final entries = _entries;
     var i = entries.indexWhere((e) => e.id == (_playingBouquet ?? 'fav'));
+    if (i < 0) i = entries.indexWhere((e) => e.id == 'actions');
     if (i < 0) i = 0;
     setState(() {
       _panel = _Panel.bouquets;
@@ -839,7 +844,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   void _scrollSide() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_sideScroll.hasClients) return;
-      final target = (_side * 52.0) - _sideScroll.position.viewportDimension / 2 + 26;
+      final target = ((_side - _headerCount) * 52.0) - _sideScroll.position.viewportDimension / 2 + 26;
       _sideScroll.animateTo(
         target.clamp(0.0, _sideScroll.position.maxScrollExtent),
         duration: const Duration(milliseconds: 160),
@@ -936,6 +941,18 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
   }
 
+  void _runAction(int i) {
+    setState(() => _actionIndex = i);
+    switch (i) {
+      case 0:
+        _openStrip('fav');
+      case 1:
+        _openGuide();
+      default:
+        _openMatches();
+    }
+  }
+
   /// Matchs du jour : écran avec équipes, heure et chaîne.
   Future<void> _openMatches() async {
     final sports = _bouquets
@@ -947,12 +964,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (channels.length > 80) break;
     }
     if (!mounted) return;
-    final chosen = await Navigator.of(context).push<LiveStream>(
+    final chosen = await Navigator.of(context).push<Object>(
       MaterialPageRoute(builder: (_) => MatchesScreen(sportChannels: channels)),
     );
     if (!mounted) return;
     _focus.requestFocus();
     if (chosen == null) return;
+    if (chosen is! LiveStream) {
+      _openSportBouquet();
+      return;
+    }
     setState(() => _panel = _Panel.none);
     final b = _bouquetIdFor(chosen.categoryId);
     await _play(chosen, bouquet: b, list: await _channelsOf(b), exact: true);
@@ -1021,7 +1042,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   int _rowSize(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width - _sideWidth(context) - 72;
-    return (w / 262).floor().clamp(2, 8);
+    return (w / 162).floor().clamp(3, 12);
   }
 
   double _sideWidth(BuildContext context) => (MediaQuery.sizeOf(context).width * 0.22).clamp(230.0, 340.0);
@@ -1118,6 +1139,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
           setState(() => _flagIndex =
               (_flagIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, _countries.length));
+        } else if (entries[_side].id == 'actions' &&
+            (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
+          setState(() => _actionIndex = (_actionIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, 2));
         } else if (entries[_side].id == 'themes' &&
             (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
           setState(() => _themeIndex =
@@ -1132,6 +1156,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             }
           } else if (e.id == 'themes') {
             _selectTheme(_themeIndex);
+          } else if (e.id == 'actions') {
+            _runAction(_actionIndex);
           } else if (e.id == 'guide') {
             _openGuide();
           } else if (e.id == 'sport') {
@@ -1361,38 +1387,37 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Widget _buildSide(BuildContext context, Size size) {
     final entries = _entries;
     final w = _sideWidth(context);
+    final head = _headerCount;
+    // Même bas que la ligne de chaînes (28 px du bord).
     return Positioned(
       left: 24,
-      top: size.height * 0.15,
+      bottom: 28,
       width: w,
       height: size.height * 0.70,
       child: _glass(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Date et heure (haut de la barre).
-            SizedBox(
-              height: size.height * 0.10,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_time, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w700)),
-                    Text(_date, style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                  ],
-                ),
+            // Lignes fixes : drapeaux, thèmes, raccourcis.
+            const SizedBox(height: 6),
+            for (var i = 0; i < head; i++)
+              SizedBox(
+                height: 52,
+                child: switch (entries[i].id) {
+                  'flags' => _flagsRow(_panel == _Panel.bouquets && i == _side),
+                  'themes' => _themesRow(_panel == _Panel.bouquets && i == _side),
+                  _ => _actionsRow(_panel == _Panel.bouquets && i == _side),
+                },
               ),
-            ),
-            Divider(height: 1, color: Colors.white.withValues(alpha: 0.12)),
+            Divider(height: 10, color: Colors.white.withValues(alpha: 0.12)),
             Expanded(
               child: ListView.builder(
                 controller: _sideScroll,
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: 2),
                 itemExtent: 52,
-                itemCount: entries.length,
-                itemBuilder: (_, i) {
+                itemCount: entries.length - head,
+                itemBuilder: (_, li) {
+                  final i = li + head;
                   final e = entries[i];
                   final sel = _panel == _Panel.bouquets && i == _side;
                   if (e.id == 'flags') return _flagsRow(sel);
@@ -1568,6 +1593,62 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: _flag(code, 18),
           );
         },
+      ),
+    );
+  }
+
+  /// Favoris, Programme, Matchs : trois gros boutons fixes.
+  Widget _actionsRow(bool sel) {
+    const items = [
+      (Icons.star_rounded, 'Favoris', Colors.amber),
+      (Icons.calendar_month, 'Programme', Color(0xFF7DD3FC)),
+      (Icons.emoji_events, 'Matchs', Color(0xFFB9F35A)),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Row(
+        children: [
+          for (var j = 0; j < items.length; j++)
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(right: j < items.length - 1 ? 6 : 0),
+                child: GestureDetector(
+                  onTap: () => _runAction(j),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      decoration: BoxDecoration(
+                        color: sel && j == _actionIndex
+                            ? Colors.white
+                            : (_stripBouquet == 'fav' && j == 0 ? Colors.white24 : Colors.white.withValues(alpha: 0.10)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(items[j].$1, size: 18, color: sel && j == _actionIndex ? Colors.black : items[j].$3),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              items[j].$2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: sel && j == _actionIndex ? Colors.black : Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1959,26 +2040,24 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
-  /// Carte de chaîne : nom, programme en cours, temps restant, ensuite.
+  /// Tuile de chaîne : le logo en grand, le nom en petit (le reste
+  /// s'affiche dans la barre de la chaîne quand on la choisit).
   Widget _channelTile(LiveStream l, int index, bool sel) {
     final cur = _playing;
     final playing = cur != null && (_repOf[cur.streamId] ?? cur.streamId) == l.streamId;
-    final qualities = [for (final v in _variantsOf(l)) if (v.quality.isNotEmpty) v.quality];
     final fav = _favorites.any((f) => (_repOf[f.streamId] ?? f.streamId) == l.streamId);
     final epg = _epgFor(_pick(l));
     final now = epg?.$1;
-    final next = epg?.$2;
-    final name = LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name);
     final progress = now == null
         ? null
         : (DateTime.now().difference(now.start).inSeconds / now.end.difference(now.start).inSeconds).clamp(0.0, 1.0);
-    final left = now == null ? null : now.end.difference(DateTime.now()).inMinutes;
-    String hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final name = LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name);
     const blue = Color(0xFF2F6FE4);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
         setState(() => _stripIndex = index);
+        _selectionChanged();
         _touch();
       },
       child: GestureDetector(
@@ -1990,68 +2069,63 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           _handle(LogicalKeyboardKey.select);
         },
         onSecondaryTap: () => _toggleFavorite(l),
-        child: AnimatedContainer(
+        child: AnimatedScale(
+          scale: sel ? 1.06 : 1,
           duration: const Duration(milliseconds: 140),
-          width: 250,
-          margin: const EdgeInsets.only(right: 12),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          decoration: BoxDecoration(
-            color: sel ? blue.withValues(alpha: 0.92) : const Color(0xFF1C2333).withValues(alpha: 0.82),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: playing ? Colors.pinkAccent : Colors.white.withValues(alpha: 0.06), width: playing ? 2 : 1),
-            boxShadow: sel ? [BoxShadow(color: blue.withValues(alpha: 0.45), blurRadius: 18)] : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  SizedBox(width: 34, height: 24, child: _logo(l.streamIcon, 24, l.name)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${index + 1}  $name',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+          child: Container(
+            width: 150,
+            margin: const EdgeInsets.only(right: 12),
+            child: Column(
+              children: [
+                Expanded(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: sel ? Colors.white : const Color(0xFF1C2333).withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: playing ? Colors.pinkAccent : (sel ? blue : Colors.white.withValues(alpha: 0.06)),
+                        width: playing || sel ? 3 : 1,
+                      ),
+                      boxShadow: sel ? [BoxShadow(color: blue.withValues(alpha: 0.5), blurRadius: 18)] : null,
+                    ),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: Center(child: _logo(l.streamIcon, 96, l.name))),
+                        if (fav) const Positioned(top: 0, right: 0, child: Icon(Icons.star, size: 16, color: Colors.amber)),
+                        if (progress != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(2),
+                              child: LinearProgressIndicator(
+                                value: progress,
+                                minHeight: 3,
+                                backgroundColor: sel ? Colors.black12 : Colors.white12,
+                                color: Colors.pinkAccent,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  if (fav) const Icon(Icons.star, size: 14, color: Colors.amber),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                now?.title ?? 'Programme non communiqué',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: now == null ? Colors.white54 : Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
                 ),
-              ),
-              if (left != null)
-                Text('RESTE $left MIN.', style: const TextStyle(color: Colors.white60, fontSize: 10, letterSpacing: 0.6)),
-              const SizedBox(height: 4),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: progress ?? 0,
-                  minHeight: 3,
-                  backgroundColor: Colors.white24,
-                  color: Colors.pinkAccent,
+                const SizedBox(height: 6),
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: sel ? Colors.white : Colors.white70,
+                    fontSize: 12,
+                    fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
-              ),
-              const Spacer(),
-              Text(
-                next?.title ?? (qualities.length > 1 ? qualities.join(' · ') : ''),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              if (next != null)
-                Text('ENSUITE, À ${hm(next.start)}', style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 0.6)),
-            ],
+              ],
+            ),
           ),
         ),
       ),

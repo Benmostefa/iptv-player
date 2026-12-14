@@ -55,7 +55,17 @@ class SportEvent {
     this.status = '',
   });
 
+  DateTime? get end => time?.add(Duration(minutes: sport == 'Soccer' ? 110 : (sport == 'Basketball' ? 150 : 120)));
+
+  bool get isFinished {
+    final s = status.toLowerCase();
+    if (s.contains('ft') || s.contains('finished') || s.contains('aet') || s.contains('pen')) return true;
+    final e = end;
+    return e != null && DateTime.now().isAfter(e);
+  }
+
   bool get isLive {
+    if (isFinished) return false;
     final t = time;
     if (t == null) return false;
     final n = DateTime.now();
@@ -166,7 +176,7 @@ class TvData {
 
   /// Chaîne qui diffuse le match : programme du guide qui cite une des
   /// équipes, à l'heure du match.
-  static Future<Map<SportEvent, LiveStream>> channelsForMatches(
+  static Future<Map<SportEvent, List<LiveStream>>> channelsForMatches(
     List<SportEvent> events,
     List<LiveStream> sportChannels,
   ) async {
@@ -187,7 +197,7 @@ class TvData {
       }
     }
     await Future.wait(List.generate(4, (_) => worker()));
-    final out = <SportEvent, LiveStream>{};
+    final out = <SportEvent, List<LiveStream>>{};
     for (final e in events) {
       final t = e.time;
       final words = [n(e.home), n(e.away)].where((w) => w.length >= 3).toList();
@@ -198,10 +208,7 @@ class TvData {
           final title = n('${p.title} ${p.description}');
           return words.any((w) => title.contains(w) || title.contains(w.split(' ').first));
         });
-        if (hit) {
-          out[e] = entry.key;
-          break;
-        }
+        if (hit) out.putIfAbsent(e, () => []).add(entry.key);
       }
     }
     return out;
@@ -279,47 +286,61 @@ class TvData {
 
   static (DateTime, List<SportEvent>)? _sport;
 
+  /// Matchs d'aujourd'hui (tous les sports) et des 6 jours suivants
+  /// (football, basket, combat).
   static Future<List<SportEvent>> sportToday() async {
     final c = _sport;
-    if (c != null && DateTime.now().difference(c.$1) < const Duration(minutes: 30)) return c.$2;
+    if (c != null && DateTime.now().difference(c.$1) < const Duration(minutes: 20)) return c.$2;
     final now = DateTime.now();
-    final d = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final out = <SportEvent>[];
-    for (final sport in const ['Soccer', 'Basketball', 'Fighting', 'Motorsport', 'Tennis', 'Rugby']) {
-      try {
-        final res = await _client
-            .get(Uri.parse('https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=$d&s=$sport'))
-            .timeout(const Duration(seconds: 10));
-        final j = json.decode(utf8.decode(res.bodyBytes));
-        final list = j is Map ? j['events'] : null;
-        if (list is! List) continue;
-        for (final e in list) {
-          if (e is! Map) continue;
-          DateTime? t;
-          final ts = '${e['strTimestamp'] ?? ''}';
-          if (ts.isNotEmpty) t = DateTime.tryParse(ts.endsWith('Z') || ts.contains('+') ? ts : '${ts}Z')?.toLocal();
-          String? str(dynamic v) => v == null || '$v' == 'null' || '$v'.isEmpty ? null : '$v';
-          out.add(SportEvent(
-            '${e['strEvent'] ?? ''}',
-            '${e['strLeague'] ?? ''}',
-            sport,
-            t,
-            str(e['strLeagueBadge']) ?? '',
-            home: str(e['strHomeTeam']) ?? '',
-            away: str(e['strAwayTeam']) ?? '',
-            homeBadge: str(e['strHomeTeamBadge']) ?? '',
-            awayBadge: str(e['strAwayTeamBadge']) ?? '',
-            homeScore: str(e['intHomeScore']),
-            awayScore: str(e['intAwayScore']),
-            status: str(e['strStatus']) ?? '',
-          ));
-        }
-      } catch (_) {}
+    final jobs = <(String, String)>[];
+    for (var d = 0; d < 7; d++) {
+      final day = now.add(Duration(days: d));
+      final ds = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+      final sports = d == 0
+          ? const ['Soccer', 'Basketball', 'Fighting', 'Motorsport', 'Tennis', 'Rugby']
+          : const ['Soccer', 'Basketball', 'Fighting'];
+      for (final sp in sports) {
+        jobs.add((ds, sp));
+      }
     }
+    final out = <SportEvent>[];
+    Future<void> worker() async {
+      while (jobs.isNotEmpty) {
+        final (ds, sport) = jobs.removeAt(0);
+        try {
+          final res = await _client
+              .get(Uri.parse('https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=$ds&s=$sport'))
+              .timeout(const Duration(seconds: 10));
+          final j = json.decode(utf8.decode(res.bodyBytes));
+          final list = j is Map ? j['events'] : null;
+          if (list is! List) continue;
+          for (final e in list) {
+            if (e is! Map) continue;
+            DateTime? t;
+            final ts = '${e['strTimestamp'] ?? ''}';
+            if (ts.isNotEmpty) t = DateTime.tryParse(ts.endsWith('Z') || ts.contains('+') ? ts : '${ts}Z')?.toLocal();
+            String? str(dynamic v) => v == null || '$v' == 'null' || '$v'.isEmpty ? null : '$v';
+            out.add(SportEvent(
+              '${e['strEvent'] ?? ''}',
+              '${e['strLeague'] ?? ''}',
+              sport,
+              t,
+              str(e['strLeagueBadge']) ?? '',
+              home: str(e['strHomeTeam']) ?? '',
+              away: str(e['strAwayTeam']) ?? '',
+              homeBadge: str(e['strHomeTeamBadge']) ?? '',
+              awayBadge: str(e['strAwayTeamBadge']) ?? '',
+              homeScore: str(e['intHomeScore']),
+              awayScore: str(e['intAwayScore']),
+              status: str(e['strStatus']) ?? '',
+            ));
+          }
+        } catch (_) {}
+      }
+    }
+    await Future.wait(List.generate(4, (_) => worker()));
     out.sort((a, b) => (a.time ?? DateTime(2100)).compareTo(b.time ?? DateTime(2100)));
-    // Les matchs pas encore finis d'abord (jusqu'à 3 h après le début).
-    final kept = out.where((e) => e.time == null || e.time!.isAfter(now.subtract(const Duration(hours: 3)))).toList();
-    _sport = (DateTime.now(), kept);
-    return kept;
+    _sport = (DateTime.now(), out);
+    return out;
   }
 }
