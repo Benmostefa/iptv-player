@@ -1519,7 +1519,18 @@ class AppDatabase extends _$AppDatabase {
     )..where((f) => f.id.equals(favorite.id))).write(favorite.toCompanion());
   }
 
+  /// Prévenu avant chaque suppression de favori (synchronisation :
+  /// l'autre appareil doit aussi le retirer).
+  static Future<void> Function(FavoritesData f)? onFavoriteDeleted;
+
   Future<void> deleteFavorite(String id) async {
+    final hook = onFavoriteDeleted;
+    if (hook != null) {
+      try {
+        final row = await (select(favorites)..where((f) => f.id.equals(id))).getSingleOrNull();
+        if (row != null) await hook(row);
+      } catch (_) {}
+    }
     await (delete(favorites)..where((f) => f.id.equals(id))).go();
   }
 

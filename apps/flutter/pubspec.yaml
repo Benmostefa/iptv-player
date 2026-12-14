@@ -57,6 +57,7 @@ dependencies:
   package_info_plus: ^8.0.0
   wakelock_plus: ^1.2.5
   device_info_plus: ^11.3.0
+  open_filex: ^4.5.0
 
 dependency_overrides:
   media_kit:

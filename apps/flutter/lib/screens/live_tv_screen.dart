@@ -16,6 +16,8 @@ import 'package:another_iptv_player/services/tv_data_service.dart';
 import 'package:another_iptv_player/screens/live_guide_screen.dart';
 import 'package:another_iptv_player/screens/matches_screen.dart';
 import 'package:another_iptv_player/services/weather_service.dart';
+import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -202,6 +204,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     GuideReminders.onWatch = (l) => playFromRemote(l.streamId);
     TvData.logosReady.addListener(_onLogos);
     WeatherService.current.addListener(_onLogos);
+    SyncService.changed.addListener(_onSynced);
     WeatherService.refresh();
     if (widget.startFullscreen && _desktop) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
@@ -216,6 +219,19 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   void _onLogos() {
     if (mounted) setState(() {});
+  }
+
+  /// Favoris reçus d'un autre appareil : chaînes et bouquets épinglés à jour.
+  Future<void> _onSynced() async {
+    await _loadFavorites();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      if (_stripBouquet == 'fav') _strip = _group(_favorites);
+    });
   }
 
   void _start() {
@@ -247,6 +263,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     LiveTvScreen._open--;
     TvData.logosReady.removeListener(_onLogos);
     WeatherService.current.removeListener(_onLogos);
+    SyncService.changed.removeListener(_onSynced);
     _selEpgTimer?.cancel();
     _infoTimer?.cancel();
     _watchdog?.cancel();
@@ -2423,6 +2440,67 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               ],
             ),
           ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Téléphone : la même interface que sur la télé et le PC, en plein écran
+/// paysage. L'écran étant petit, tout est dessiné comme sur un écran de
+/// 600 points de haut puis réduit, pour garder les mêmes proportions.
+class PhoneTvPage extends StatefulWidget {
+  const PhoneTvPage({super.key});
+
+  static bool get isPhone => (Platform.isAndroid || Platform.isIOS) && !TvMode.isTv;
+
+  @override
+  State<PhoneTvPage> createState() => _PhoneTvPageState();
+}
+
+class _PhoneTvPageState extends State<PhoneTvPage> {
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  @override
+  void dispose() {
+    SystemChrome.setPreferredOrientations(const []);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final real = mq.size;
+    const target = 600.0;
+    // Même arbre dans tous les cas (sinon la chaîne redémarrerait quand le
+    // téléphone pivote).
+    final k = real.height > 0 && real.height < target ? target / real.height : 1.0;
+    final virt = Size(real.width * k, real.height * k);
+    return ColoredBox(
+      color: Colors.black,
+      child: FittedBox(
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: virt.width,
+          height: virt.height,
+          child: MediaQuery(
+            data: mq.copyWith(
+              size: virt,
+              padding: EdgeInsets.zero,
+              viewPadding: EdgeInsets.zero,
+              viewInsets: EdgeInsets.zero,
+            ),
+            child: const LiveTvScreen(),
           ),
         ),
       ),

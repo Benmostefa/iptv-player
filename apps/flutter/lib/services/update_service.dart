@@ -4,6 +4,8 @@ import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// Une version publiée sur GitHub (onglet "Releases" de ta copie).
 class AppUpdate {
@@ -32,8 +34,9 @@ class UpdateService {
   static const int currentBuild = int.fromEnvironment('APP_BUILD');
   static const String repo = String.fromEnvironment('UPDATE_REPO');
   static const String _assetName = 'iptv-player-windows.zip';
+  static const String _apkName = 'iptv-player-android.apk';
 
-  static bool get isSupported => Platform.isWindows && repo.isNotEmpty;
+  static bool get isSupported => (Platform.isWindows || Platform.isAndroid) && repo.isNotEmpty;
 
   static String get currentLabel =>
       currentBuild > 0 ? 'Version $currentBuild' : 'Version d\'origine';
@@ -42,6 +45,7 @@ class UpdateService {
   /// Lance une exception si GitHub ne répond pas.
   static Future<AppUpdate?> checkForUpdate() async {
     if (!isSupported) return null;
+    if (Platform.isAndroid) return _checkAndroid();
     final res = await http.get(
       Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
       headers: {'Accept': 'application/vnd.github+json'},
@@ -74,6 +78,37 @@ class UpdateService {
     );
   }
 
+  /// Android : versions publiées « android-N » (pré-versions).
+  static Future<AppUpdate?> _checkAndroid() async {
+    final res = await http.get(
+      Uri.parse('https://api.github.com/repos/$repo/releases?per_page=30'),
+      headers: {'Accept': 'application/vnd.github+json'},
+    ).timeout(const Duration(seconds: 30));
+    if (res.statusCode != 200) {
+      throw Exception('GitHub a répondu ${res.statusCode}');
+    }
+    AppUpdate? best;
+    for (final r in (json.decode(res.body) as List).whereType<Map>()) {
+      final tag = '${r['tag_name'] ?? ''}';
+      if (!tag.startsWith('android-')) continue;
+      final build = int.tryParse(tag.substring(8)) ?? 0;
+      if (build <= currentBuild || (best != null && build <= best.build)) continue;
+      final asset = (r['assets'] as List? ?? const [])
+          .whereType<Map>()
+          .firstWhere((a) => a['name'] == _apkName, orElse: () => const {});
+      final url = asset['browser_download_url'];
+      if (url is! String) continue;
+      best = AppUpdate(
+        build: build,
+        name: 'Version $build',
+        notes: '${r['body'] ?? ''}',
+        downloadUrl: url,
+        sizeBytes: (asset['size'] as num?)?.toInt() ?? 0,
+      );
+    }
+    return best;
+  }
+
   /// Supprime les fichiers ".old" laissés par une mise à jour précédente.
   static Future<void> cleanupOldFiles() async {
     if (!Platform.isWindows) return;
@@ -94,6 +129,7 @@ class UpdateService {
     AppUpdate update, {
     void Function(double progress)? onProgress,
   }) async {
+    if (Platform.isAndroid) return _installAndroid(update, onProgress);
     final tempDir = Directory(
       '${Directory.systemTemp.path}\\iptv_player_update',
     );
@@ -188,6 +224,49 @@ class UpdateService {
         } catch (_) {}
       }
       return 'Installation impossible : $e';
+    }
+  }
+
+  /// Android : télécharge l'APK puis ouvre l'installateur du téléphone
+  /// (« Installer » : favoris, profils et réglages sont conservés).
+  static Future<void> _installAndroid(
+    AppUpdate update,
+    void Function(double progress)? onProgress,
+  ) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/iptv-player-update.apk');
+    final client = http.Client();
+    try {
+      final response = await client.send(http.Request('GET', Uri.parse(update.downloadUrl)));
+      if (response.statusCode != 200) {
+        throw Exception('Téléchargement impossible (${response.statusCode})');
+      }
+      final total = response.contentLength ?? update.sizeBytes;
+      var received = 0;
+      var lastReported = 0.0;
+      final sink = file.openWrite();
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0) {
+          final p = received / total;
+          if (p - lastReported >= 0.01 || p >= 1) {
+            lastReported = p;
+            onProgress?.call(p);
+          }
+        }
+      }
+      await sink.close();
+    } finally {
+      client.close();
+    }
+    onProgress?.call(1);
+    final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+    if (r.type != ResultType.done) {
+      throw Exception(
+        'L\'installateur n\'a pas pu s\'ouvrir (${r.message}). Autorise « Installer des '
+        'applis inconnues » pour IPTV Player dans les réglages du téléphone, puis réessaie.',
+      );
     }
   }
 }

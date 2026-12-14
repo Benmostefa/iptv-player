@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:another_iptv_player/services/update_service.dart';
 import 'package:flutter/material.dart';
 
@@ -7,7 +8,7 @@ import 'package:flutter/material.dart';
 Future<void> checkForUpdates(BuildContext context, {bool silent = false}) async {
   if (!UpdateService.isSupported) {
     if (!silent) {
-      _snack(context, 'Mise à jour automatique disponible seulement sur Windows.');
+      _snack(context, 'Mise à jour automatique disponible sur Windows et Android.');
     }
     return;
   }
@@ -118,11 +119,22 @@ class _UpdateDialogState extends State<_UpdateDialog> {
               const SizedBox(height: 8),
               Text(
                 _progress >= 1
-                    ? 'Installation… (quelques secondes) puis l\'application redémarre.'
+                    ? (Platform.isAndroid
+                        ? 'Téléchargé. Dans la fenêtre d\'Android, appuie sur « Mettre à jour » (ou « Installer »).'
+                        : 'Installation… (quelques secondes) puis l\'application redémarre.')
                     : 'Téléchargement… ${(_progress * 100).toStringAsFixed(0)} %',
                 style: const TextStyle(fontSize: 13),
               ),
-            ] else
+            ] else if (Platform.isAndroid)
+              const Text(
+                'L\'application télécharge la nouvelle version puis Android te '
+                'demande de confirmer l\'installation. La première fois, Android '
+                'peut demander d\'autoriser « Installer des applis inconnues » '
+                'pour IPTV Player : autorise, puis reviens. Favoris, profils et '
+                'réglages sont conservés.',
+                style: TextStyle(fontSize: 13),
+              )
+            else
               const Text(
                 'L\'application installe la mise à jour, se ferme puis se '
                 'relance. Si elle ne se rouvre pas toute seule, relance-la : '

@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/sync_dialog.dart';
 import 'package:another_iptv_player/screens/remote_screen.dart';
 import 'package:another_iptv_player/widgets/clock_weather.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
@@ -96,6 +97,11 @@ class TopNavBar extends StatelessWidget {
                 icon: const Icon(Icons.refresh),
                 onPressed: onRefresh,
               ),
+              IconButton(
+                tooltip: 'Synchroniser les favoris avec le téléphone / la télé',
+                icon: const Icon(Icons.sync),
+                onPressed: () => showSyncDialog(context),
+              ),
               const SizedBox(width: 8),
               const ClockWeather(),
               const ProfileSwitchButton(),
@@ -140,6 +146,15 @@ class TopNavBar extends StatelessWidget {
                     icon: const Icon(Icons.search),
                     onPressed: onSearch,
                   ),
+                  // Téléphone : la télécommande directement dans la barre.
+                  IconButton(
+                    tooltip: 'Télécommande de la télé / du PC',
+                    icon: const Icon(Icons.settings_remote),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const RemoteScreen()),
+                    ),
+                  ),
                   const ProfileSwitchButton(),
                   ProfileButton(playlist: playlist, onRenewed: onRenewed, compact: true),
                   PopupMenuButton<String>(
@@ -158,6 +173,8 @@ class TopNavBar extends StatelessWidget {
                           showConnectionTest(context);
                         case 'refresh':
                           onRefresh();
+                        case 'sync':
+                          showSyncDialog(context);
                         case 'remote':
                           Navigator.push(
                             context,
@@ -185,6 +202,10 @@ class TopNavBar extends StatelessWidget {
                       PopupMenuItem(
                         value: 'refresh',
                         child: ListTile(leading: Icon(Icons.refresh), title: Text('Actualiser')),
+                      ),
+                      PopupMenuItem(
+                        value: 'sync',
+                        child: ListTile(leading: Icon(Icons.sync), title: Text('Synchroniser les favoris')),
                       ),
                     ],
                   ),

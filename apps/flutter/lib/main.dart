@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/sync_service.dart';
 import 'package:flutter/services.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/services/weather_service.dart';
@@ -38,6 +39,7 @@ Future<void> main() async {
   await ProfileService.load();
   await TvMode.load();
   await WeatherService.load();
+  await SyncService.init();
   RemoteControlServer.startIfEnabled();
   await FavoriteLists.load();
   await loadTmdbRatings();

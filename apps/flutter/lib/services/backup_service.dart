@@ -32,7 +32,41 @@ class BackupService {
     'known_providers_v1',
     'subdl_api_key',
     'profiles_v1',
+    'pinned_bouquets_v2',
+    'live_quality_per_channel_v1',
+    _kRemoved,
   ];
+
+  /// Favoris retirés (clé → date) : la synchronisation les retire aussi
+  /// sur l'autre appareil au lieu de les faire revenir.
+  static const _kRemoved = 'fav_removed_v1';
+
+  static String _favKey(FavoritesData f) {
+    final i = f.playlistId.indexOf('~');
+    final profile = i < 0 ? '' : f.playlistId.substring(i + 1);
+    return '$profile|${f.contentType}|${f.streamId}|${f.episodeId ?? ''}';
+  }
+
+  static Future<Map<String, String>> _removed(SharedPreferences prefs) async {
+    try {
+      return Map<String, String>.from(json.decode(prefs.getString(_kRemoved) ?? '{}') as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Branché sur la base : note chaque favori retiré.
+  static void watchRemovals() {
+    AppDatabase.onFavoriteDeleted = (f) async {
+      final prefs = await SharedPreferences.getInstance();
+      final r = await _removed(prefs);
+      r[_favKey(f)] = DateTime.now().toUtc().toIso8601String();
+      // On oublie les retraits de plus de 6 mois.
+      final limit = DateTime.now().toUtc().subtract(const Duration(days: 180));
+      r.removeWhere((_, v) => (DateTime.tryParse(v) ?? limit).isBefore(limit));
+      await prefs.setString(_kRemoved, json.encode(r));
+    };
+  }
 
   static AppDatabase get _db => getIt<AppDatabase>();
 
@@ -45,16 +79,41 @@ class BackupService {
   /// Crée le fichier de sauvegarde. Renvoie un message pour l'utilisateur,
   /// ou null si l'utilisateur a annulé.
   static Future<String?> export() async {
+    if (AppState.currentPlaylist == null) return 'Ouvre d\'abord ton abonnement.';
+    final data = await snapshot();
+    final favorites = data['favorites'] as List;
+    final history = data['history'] as List;
+    final bytes = Uint8List.fromList(utf8.encode(json.encode(data)));
+    final d = DateTime.now();
+    final name =
+        'iptv-sauvegarde-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.json';
+
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: 'Enregistrer la sauvegarde',
+      fileName: name,
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+      bytes: bytes, // Android / iOS : écrit directement par le système
+    );
+    if (path == null) return null;
+    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      await File(path).writeAsBytes(bytes, flush: true);
+    }
+    return 'Sauvegarde enregistrée : ${favorites.length} favoris, '
+        '${history.length} films/épisodes en cours.';
+  }
+
+  /// Tout ce qui est sauvegardé / synchronisé, sous forme de données.
+  static Future<Map<String, dynamic>> snapshot() async {
     final playlist = AppState.currentPlaylist;
-    if (playlist == null) return 'Ouvre d\'abord ton abonnement.';
     final prefs = await SharedPreferences.getInstance();
     // Tous les abonnements (anciens compris) : tes favoris ne sont pas
     // forcément rangés sous l'abonnement ouvert aujourd'hui.
     final allFav = await _db.select(_db.favorites).get();
     final favorites = <FavoritesData>[];
     final seenFav = <String>{};
-    for (final f in allFav..sort((a, b) => (a.playlistId == playlist.id ? 0 : 1).compareTo(b.playlistId == playlist.id ? 0 : 1))) {
-      if (seenFav.add('${f.contentType}|${f.streamId}|${f.episodeId ?? ''}')) favorites.add(f);
+    for (final f in allFav..sort((a, b) => (a.playlistId == playlist?.id ? 0 : 1).compareTo(b.playlistId == playlist?.id ? 0 : 1))) {
+      if (seenFav.add(_favKey(f))) favorites.add(f);
     }
     final allHist = await (_db.select(_db.watchHistories)
           ..orderBy([(t) => OrderingTerm.desc(t.lastWatched)]))
@@ -75,24 +134,7 @@ class BackupService {
       'favorites': [for (final f in favorites) f.toJson()],
       'history': [for (final h in history) h.toJson()],
     };
-    final bytes = Uint8List.fromList(utf8.encode(json.encode(data)));
-    final d = DateTime.now();
-    final name =
-        'iptv-sauvegarde-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.json';
-
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'Enregistrer la sauvegarde',
-      fileName: name,
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
-      bytes: bytes, // Android / iOS : écrit directement par le système
-    );
-    if (path == null) return null;
-    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-      await File(path).writeAsBytes(bytes, flush: true);
-    }
-    return 'Sauvegarde enregistrée : ${favorites.length} favoris, '
-        '${history.length} films/épisodes en cours.';
+    return data;
   }
 
   /// Recharge un fichier de sauvegarde (fusionné avec ce qui existe déjà).
@@ -116,6 +158,16 @@ class BackupService {
     } catch (_) {
       return 'Ce fichier n\'est pas une sauvegarde de l\'appli.';
     }
+    final (favCount, histCount, _) = await merge(data);
+    return 'Sauvegarde chargée : $favCount favoris ajoutés, '
+        '$histCount reprises de lecture mises à jour.';
+  }
+
+  /// Fusionne des données venues d'un fichier ou d'un autre appareil.
+  /// Renvoie (favoris ajoutés, reprises mises à jour, favoris retirés).
+  static Future<(int, int, int)> merge(Map<String, dynamic> data) async {
+    final playlist = AppState.currentPlaylist;
+    if (playlist == null) return (0, 0, 0);
 
     // 1. Réglages et listes Seul / En famille (fusion).
     final prefs = await SharedPreferences.getInstance();
@@ -131,6 +183,16 @@ class BackupService {
           mine[key] = merged.toList();
         });
         await prefs.setString(k, json.encode(mine));
+      } else if (k == 'pinned_bouquets_v2' && v is List) {
+        final merged = {...(prefs.getStringList(k) ?? const <String>[]), ...v.map((e) => '$e')};
+        await prefs.setStringList(k, merged.toList());
+      } else if (k == 'live_quality_per_channel_v1' && v is String) {
+        try {
+          final mine = json.decode(prefs.getString(k) ?? '{}') as Map<String, dynamic>;
+          final theirs = json.decode(v) as Map<String, dynamic>;
+          theirs.forEach((key, q) => mine.putIfAbsent(key, () => q));
+          await prefs.setString(k, json.encode(mine));
+        } catch (_) {}
       } else if (k == 'tmdb_ratings_v1' && v is String) {
         final mine = json.decode(prefs.getString(k) ?? '{}') as Map<String, dynamic>;
         mine.addAll(json.decode(v) as Map<String, dynamic>);
@@ -166,12 +228,39 @@ class BackupService {
       }
     }
 
-    // 2. Favoris de l'appli : rattachés à l'abonnement ouvert ici.
+    // 2. Favoris retirés sur l'autre appareil : retirés ici aussi
+    //    (sauf s'ils ont été remis en favori depuis).
+    final removed = await _removed(prefs);
+    var removedCount = 0;
+    try {
+      final theirs = (p[_kRemoved] is String)
+          ? Map<String, dynamic>.from(json.decode(p[_kRemoved] as String) as Map)
+          : const <String, dynamic>{};
+      theirs.forEach((key, v) {
+        final t = DateTime.tryParse('$v');
+        final m = DateTime.tryParse(removed[key] ?? '');
+        if (t != null && (m == null || t.isAfter(m))) removed[key] = '$v';
+      });
+      await prefs.setString(_kRemoved, json.encode(removed));
+      if (removed.isNotEmpty) {
+        for (final f in await _db.select(_db.favorites).get()) {
+          final t = DateTime.tryParse(removed[_favKey(f)] ?? '');
+          if (t != null && f.createdAt.toUtc().isBefore(t)) {
+            await (_db.delete(_db.favorites)..where((x) => x.id.equals(f.id))).go();
+            removedCount++;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 3. Favoris de l'appli : rattachés à l'abonnement ouvert ici.
     var favCount = 0;
     for (final raw in (data['favorites'] as List? ?? const [])) {
       try {
         final src = FavoritesData.fromJson(Map<String, dynamic>.from(raw as Map));
         final fav = src.copyWith(playlistId: _withProfile(playlist.id, src.playlistId));
+        final gone = DateTime.tryParse(removed[_favKey(fav)] ?? '');
+        if (gone != null && fav.createdAt.toUtc().isBefore(gone)) continue;
         final exists = await (_db.select(_db.favorites)
               ..where((t) =>
                   t.playlistId.equals(fav.playlistId) &
@@ -184,7 +273,7 @@ class BackupService {
       } catch (_) {}
     }
 
-    // 3. Reprise de lecture : on garde la plus récente des deux.
+    // 4. Reprise de lecture : on garde la plus récente des deux.
     var histCount = 0;
     for (final raw in (data['history'] as List? ?? const [])) {
       try {
@@ -200,7 +289,6 @@ class BackupService {
     }
 
     await FavoriteLists.reload();
-    return 'Sauvegarde chargée : $favCount favoris ajoutés, '
-        '$histCount reprises de lecture mises à jour.';
+    return (favCount, histCount, removedCount);
   }
 }

@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/sync_dialog.dart';
 import 'package:another_iptv_player/screens/settings/tv_settings_card.dart';
 import 'package:another_iptv_player/services/match_report.dart';
 import 'package:another_iptv_player/widgets/connections_dialogs.dart';
@@ -215,6 +216,16 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
             subtitle: Text(UpdateService.currentLabel),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => checkForUpdates(context),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Synchroniser les favoris (téléphone ↔ PC / télé)'),
+            subtitle: const Text('Sur le même Wi-Fi, avec le code de la télécommande'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showSyncDialog(context),
           ),
         ),
         const SizedBox(height: 10),

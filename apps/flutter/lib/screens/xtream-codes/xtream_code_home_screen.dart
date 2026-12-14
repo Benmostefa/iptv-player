@@ -1,6 +1,7 @@
 import 'dart:io' show Platform;
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
+import 'package:another_iptv_player/services/sync_service.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/widgets/top_nav_bar.dart';
@@ -52,12 +53,18 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
   static const double _largeFontSize = 11.0;
   int? _hoveredIndex;
   final ScrollController _scrollController = ScrollController();
+  AppLifecycleListener? _life;
 
   @override
   void initState() {
     super.initState();
     _initializeController();
     checkForUpdatesOnce(context);
+    // Téléphone : favoris synchronisés avec le PC / la télé au démarrage
+    // et à chaque retour dans l'appli (même Wi-Fi).
+    Future.delayed(const Duration(seconds: 4), SyncService.autoSync);
+    _life = AppLifecycleListener(onResume: SyncService.autoSync);
+    SyncService.changed.addListener(_onSynced);
     // Mémorise le fournisseur (pour le choisir sans retaper le lien).
     if (widget.playlist.url != null) ProviderDirectory.rememberIfNew(widget.playlist.url!);
     // « Qui regarde ? » au lancement, s'il y a plusieurs profils.
@@ -81,8 +88,14 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     });
   }
 
+  void _onSynced() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    SyncService.changed.removeListener(_onSynced);
+    _life?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -181,6 +194,11 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen()));
                 return;
               }
+              // Téléphone : la même interface TV, en plein écran paysage.
+              if (i == 1 && (Platform.isAndroid || Platform.isIOS)) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const PhoneTvPage()));
+                return;
+              }
               controller.onNavigationTap(i);
             },
             onSearch: () => _navigateToSearch(
@@ -225,7 +243,7 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
   List<Widget> _buildPages(XtreamCodeHomeController controller) {
     return [
       WatchHistoryScreen(
-        key: ValueKey('watch_history_${controller.currentIndex}'),
+        key: ValueKey('watch_history_${controller.currentIndex}_${SyncService.changed.value}'),
         playlistId: widget.playlist.id,
       ),
       // PC : la TV en direct (bouquets, chaînes) sous la barre du haut ;

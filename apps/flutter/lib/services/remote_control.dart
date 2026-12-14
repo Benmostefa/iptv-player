@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:another_iptv_player/services/event_bus.dart';
+import 'package:another_iptv_player/services/sync_service.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
 import 'package:another_iptv_player/widgets/tv_tap.dart';
@@ -48,7 +49,10 @@ class RemoteControlServer {
         code = (1000 + Random.secure().nextInt(9000)).toString();
         await p.setString(_kCode, code);
       }
-      final on = choice == 'on' || (choice == 'auto' && TvMode.isTv);
+      // Automatique : allumé sur la télé et sur le PC (télécommande et
+      // synchronisation des favoris depuis le téléphone).
+      final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+      final on = choice == 'on' || (choice == 'auto' && (TvMode.isTv || desktop));
       if (on) {
         await start();
       } else {
@@ -155,6 +159,10 @@ class RemoteControlServer {
   static void _handle(Map<String, dynamic> m, WebSocket ws) {
     if (m['q'] == 'favorites') {
       _sendFavorites(ws);
+      return;
+    }
+    if (m['sync'] is Map) {
+      SyncService.handleIncoming(Map<String, dynamic>.from(m['sync'] as Map), ws);
       return;
     }
     if (m['play'] is Map) {
