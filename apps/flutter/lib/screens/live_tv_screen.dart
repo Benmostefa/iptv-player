@@ -11,7 +11,8 @@ import 'package:another_iptv_player/repositories/favorites_repository.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
-import 'package:another_iptv_player/services/update_service.dart';
+import 'package:another_iptv_player/services/live_grouping.dart';
+import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -25,10 +26,12 @@ enum _Panel { none, bouquets, channels }
 
 /// Une entrée de la barre des bouquets.
 class _Entry {
-  final String id; // id du bouquet, 'fav' (chaînes favorites) ou 'more'
+  final String id; // id du bouquet, 'fav', 'more' ou 'flags'
   final String name;
   final bool pinned;
-  const _Entry(this.id, this.name, {this.pinned = false});
+  final IconData? icon;
+  final String flag;
+  const _Entry(this.id, this.name, {this.pinned = false, this.icon, this.flag = ''});
 }
 
 /// TV en direct façon télé : la dernière chaîne démarre en plein écran ;
@@ -64,7 +67,9 @@ class LiveTvScreen extends StatefulWidget {
     final p = await SharedPreferences.getInstance();
     await p.setBool(_kStart, v);
   }
-  static const _kPinned = 'pinned_bouquets_v1';
+  static const _kPinned = 'pinned_bouquets_v2';
+  static const _kHiddenCountries = 'hidden_countries_v1';
+  static const _kQuality = 'live_quality_v1';
 
   @override
   State<LiveTvScreen> createState() => _LiveTvScreenState();
@@ -80,7 +85,21 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Timer? _bannerTimer;
   Timer? _panelTimer;
 
-  List<Category> _bouquets = const [];
+  List<LiveBouquet> _bouquets = const [];
+  Set<String> _hiddenCountries = {};
+  List<String> _countries = const [];
+  int _flagIndex = 0;
+
+  /// Versions (qualités) de chaque chaîne, par id de la chaîne représentante.
+  final Map<String, List<LiveVariant>> _variants = {};
+  final Map<String, String> _repOf = {};
+  String _qualityPref = '';
+  LiveStream? _qualityFor;
+  int _qIndex = 0;
+
+  // Programme en cours / suivant (guide du fournisseur).
+  String? _epgNow;
+  String? _epgNext;
   Set<String> _pinned = {};
   bool _showAll = false;
   List<LiveStream> _favorites = const [];
@@ -203,7 +222,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       }
       final prefs = await SharedPreferences.getInstance();
       _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
-      _bouquets = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const [];
+      _hiddenCountries = (prefs.getStringList(LiveTvScreen._kHiddenCountries) ?? const []).toSet();
+      _qualityPref = prefs.getString(LiveTvScreen._kQuality) ?? '';
+      final cats = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const <Category>[];
+      _bouquets = LiveGrouping.bouquets(cats);
+      final seen = <String>{};
+      _countries = [for (final b in _bouquets) if (seen.add(b.country)) b.country];
       if (!mounted) return;
       // Les bouquets s'affichent tout de suite ; la dernière chaîne se
       // charge derrière pendant qu'on navigue.
@@ -231,7 +255,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         return;
       }
       final first = last;
-      final i = _entries.indexWhere((e) => e.id == (lastBouquet ?? first.categoryId));
+      lastBouquet = _bouquetIdFor(lastBouquet ?? first.categoryId);
+      final i = _entries.indexWhere((e) => e.id == lastBouquet);
       setState(() {
         _status = 'Lancement de « ${first.name} »…';
         if (i >= 0 && _panel == _Panel.bouquets) _side = i;
@@ -241,8 +266,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         if (mounted) Navigator.of(context).maybePop();
         return;
       }
-      var bouquet = lastBouquet ?? last.categoryId;
-      if (bouquet == 'fav') bouquet = last.categoryId; // les favoris peuvent ne pas être prêts
+      var bouquet = lastBouquet ?? _bouquetIdFor(last.categoryId);
+      if (bouquet == 'fav') bouquet = _bouquetIdFor(last.categoryId); // les favoris peuvent ne pas être prêts
       final list = await _channelsOf(bouquet).timeout(const Duration(seconds: 15), onTimeout: () => [last!]);
       await _play(last, bouquet: bouquet, list: list.isEmpty ? [last] : list);
     } catch (e) {
@@ -260,7 +285,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       final j = json.decode(prefs.getString(LiveTvScreen._kLast) ?? '') as Map;
       final l = await AppState.xtreamCodeRepository?.findLiveStreamById('${j['id']}');
       if (l != null && mounted) {
-        final b = '${j['bouquet'] ?? l.categoryId}';
+        final b = _bouquetIdFor('${j['bouquet'] ?? l.categoryId}');
         await _play(l, bouquet: b, list: await _channelsOf(b));
       }
     } catch (_) {}
@@ -279,28 +304,118 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     } catch (_) {}
   }
 
+  /// Bouquet (thème) contenant cette catégorie du fournisseur.
+  String _bouquetIdFor(String id) {
+    if (id == 'fav') return id;
+    for (final b in _bouquets) {
+      if (b.id == id || b.categoryIds.contains(id)) return b.id;
+    }
+    return id;
+  }
+
+  /// Une seule tuile par chaîne ; ses qualités sont gardées à part.
+  List<LiveStream> _group(List<LiveStream> all) {
+    final out = <LiveStream>[];
+    for (final (rep, variants) in LiveGrouping.channels(all)) {
+      _variants[rep.streamId] = variants;
+      for (final v in variants) {
+        _repOf[v.stream.streamId] = rep.streamId;
+      }
+      out.add(rep);
+    }
+    return out;
+  }
+
   Future<List<LiveStream>> _channelsOf(String bouquet) async {
-    if (bouquet == 'fav') return _favorites;
+    if (bouquet == 'fav') return _group(_favorites);
     final repo = AppState.xtreamCodeRepository;
     if (repo == null) return const [];
-    return await repo.getLiveChannelsByCategoryId(categoryId: bouquet) ?? const [];
+    final b = _bouquets.where((x) => x.id == _bouquetIdFor(bouquet)).firstOrNull;
+    final ids = b?.categoryIds ?? [bouquet];
+    final lists = await Future.wait(ids.map((c) => repo.getLiveChannelsByCategoryId(categoryId: c)));
+    return _group([for (final l in lists) ...?l]);
+  }
+
+  /// Version à jouer : la qualité choisie la dernière fois, sinon la meilleure.
+  LiveStream _pick(LiveStream rep) {
+    final v = _variants[_repOf[rep.streamId] ?? rep.streamId];
+    if (v == null || v.isEmpty) return rep;
+    return (v.where((x) => x.quality == _qualityPref).firstOrNull ?? v.first).stream;
+  }
+
+  List<LiveVariant> _variantsOf(LiveStream l) => _variants[_repOf[l.streamId] ?? l.streamId] ?? const [];
+
+  Future<void> _toggleCountry(String code) async {
+    setState(() {
+      if (!_hiddenCountries.remove(code)) _hiddenCountries.add(code);
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(LiveTvScreen._kHiddenCountries, _hiddenCountries.toList());
+  }
+
+  Future<void> _loadEpg(LiveStream l) async {
+    _epgNow = null;
+    _epgNext = null;
+    try {
+      final p = AppState.currentPlaylist!;
+      var base = (p.url ?? '').trim();
+      while (base.endsWith('/')) {
+        base = base.substring(0, base.length - 1);
+      }
+      final uri = Uri.parse('$base/player_api.php').replace(queryParameters: {
+        'username': p.username ?? '',
+        'password': p.password ?? '',
+        'action': 'get_short_epg',
+        'stream_id': l.streamId,
+        'limit': '2',
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 6));
+      final j = json.decode(utf8.decode(res.bodyBytes));
+      final list = j is Map ? j['epg_listings'] : null;
+      if (list is! List || list.isEmpty) return;
+      String line(Map e) {
+        String dec(String v) {
+          try {
+            return utf8.decode(base64.decode(v));
+          } catch (_) {
+            return v;
+          }
+        }
+        final t = dec('${e['title'] ?? ''}');
+        final start = '${e['start'] ?? ''}';
+        final hh = start.length >= 16 ? start.substring(11, 16) : '';
+        return hh.isEmpty ? t : '$hh  $t';
+      }
+      if (!mounted || _playing?.streamId != l.streamId) return;
+      setState(() {
+        _epgNow = line(list[0] as Map);
+        if (list.length > 1) _epgNext = line(list[1] as Map);
+      });
+    } catch (_) {}
   }
 
   List<_Entry> get _entries {
-    final pinned = _bouquets.where((b) => _pinned.contains(b.categoryId)).toList();
-    final rest = _bouquets.where((b) => !_pinned.contains(b.categoryId)).toList();
+    final visible = _bouquets.where((b) => !_hiddenCountries.contains(b.country)).toList();
+    final pinned = visible.where((b) => _pinned.contains(b.id)).toList();
+    final rest = visible.where((b) => !_pinned.contains(b.id)).toList();
+    _Entry entry(LiveBouquet b, {bool pinned = false}) =>
+        _Entry(b.id, b.name, pinned: pinned, icon: b.icon, flag: LiveGrouping.flagOf(b.country).$1);
     return [
-      const _Entry('fav', '★  Chaînes favorites'),
-      for (final b in pinned) _Entry(b.categoryId, b.categoryName, pinned: true),
-      _Entry('more', _showAll ? '−  Masquer les autres bouquets' : '+  Tous les bouquets (${rest.length})'),
+      if (_countries.length > 1) const _Entry('flags', 'Pays'),
+      const _Entry('fav', 'Chaînes favorites', icon: Icons.star_rounded),
+      for (final b in pinned) entry(b, pinned: true),
+      _Entry('more', _showAll ? 'Masquer les autres bouquets' : 'Tous les bouquets (${rest.length})',
+          icon: _showAll ? Icons.remove : Icons.add),
       if (_showAll)
-        for (final b in rest) _Entry(b.categoryId, b.categoryName),
+        for (final b in rest) entry(b),
     ];
   }
 
   String _bouquetName(String? id) {
     if (id == 'fav') return 'Chaînes favorites';
-    return _bouquets.where((b) => b.categoryId == id).firstOrNull?.categoryName ?? '';
+    final b = _bouquets.where((b) => b.id == id).firstOrNull;
+    if (b == null) return '';
+    return '${LiveGrouping.flagOf(b.country).$1}  ${b.name}';
   }
 
   // ---- Lecture ---------------------------------------------------------------
@@ -308,7 +423,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   ContentItem _item(LiveStream l) =>
       ContentItem(l.streamId, l.name, l.streamIcon, ContentType.liveStream, liveStream: l);
 
-  Future<void> _play(LiveStream l, {required String bouquet, required List<LiveStream> list}) async {
+  Future<void> _play(LiveStream l, {required String bouquet, required List<LiveStream> list, bool exact = false}) async {
+    if (!exact) l = _pick(l);
+    unawaited(_loadEpg(l));
     setState(() {
       _playing = l;
       _playingBouquet = bouquet;
@@ -356,7 +473,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final list = _playingList;
     final cur = _playing;
     if (list.isEmpty || cur == null) return;
-    var i = list.indexWhere((x) => x.streamId == cur.streamId);
+    final curRep = _repOf[cur.streamId] ?? cur.streamId;
+    var i = list.indexWhere((x) => x.streamId == curRep);
     i = (i + delta) % list.length;
     if (i < 0) i += list.length;
     _play(list[i], bouquet: _playingBouquet ?? '', list: list);
@@ -415,7 +533,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final list = await _channelsOf(bouquet);
     if (!mounted || _stripBouquet != bouquet) return;
     final cur = _playing;
-    var i = cur == null ? 0 : list.indexWhere((x) => x.streamId == cur.streamId);
+    final curRep = cur == null ? null : (_repOf[cur.streamId] ?? cur.streamId);
+    var i = curRep == null ? 0 : list.indexWhere((x) => x.streamId == curRep);
     setState(() {
       _strip = list;
       _stripIndex = i < 0 ? 0 : i;
@@ -441,7 +560,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     await _loadFavorites();
     if (!mounted) return;
     setState(() {
-      if (_stripBouquet == 'fav') _strip = _favorites;
+      if (_stripBouquet == 'fav') _strip = _group(_favorites);
     });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 2),
@@ -504,6 +623,21 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final back = k == LogicalKeyboardKey.goBack || k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.backspace;
     final menu = k == LogicalKeyboardKey.contextMenu;
     _touch();
+    // Choix de la qualité ouvert : ◀ ▶ puis OK.
+    final qFor = _qualityFor;
+    if (qFor != null) {
+      final v = _variantsOf(qFor);
+      if (k == LogicalKeyboardKey.arrowLeft) {
+        setState(() => _qIndex = (_qIndex - 1).clamp(0, v.length - 1));
+      } else if (k == LogicalKeyboardKey.arrowRight) {
+        setState(() => _qIndex = (_qIndex + 1).clamp(0, v.length - 1));
+      } else if (_ok.contains(k)) {
+        _chooseQuality(v[_qIndex]);
+      } else if (back || k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown) {
+        setState(() => _qualityFor = null);
+      }
+      return true;
+    }
     switch (_panel) {
       case _Panel.none:
         if (_ok.contains(k) || k == LogicalKeyboardKey.arrowLeft || menu) {
@@ -535,9 +669,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         } else if (k == LogicalKeyboardKey.arrowDown) {
           setState(() => _side = (_side + 1).clamp(0, entries.length - 1));
           _scrollSide();
+        } else if (entries[_side].id == 'flags' &&
+            (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
+          setState(() => _flagIndex =
+              (_flagIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, _countries.length - 1));
         } else if (_ok.contains(k) || k == LogicalKeyboardKey.arrowRight) {
           final e = entries[_side];
-          if (e.id == 'more') {
+          if (e.id == 'flags') {
+            if (_countries.isNotEmpty) _toggleCountry(_countries[_flagIndex.clamp(0, _countries.length - 1)]);
+          } else if (e.id == 'more') {
             setState(() => _showAll = !_showAll);
             _scrollSide();
           } else {
@@ -574,10 +714,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             setState(() => _panel = _Panel.bouquets);
           }
         } else if (_ok.contains(k)) {
-          if (n > 0) {
-            _play(_strip[_stripIndex], bouquet: _stripBouquet ?? 'fav', list: _strip);
-            setState(() => _panel = _Panel.none);
-          }
+          if (n > 0) _openChannel(_strip[_stripIndex]);
         } else if (menu) {
           if (n > 0) _toggleFavorite(_strip[_stripIndex]);
         } else if (back) {
@@ -587,6 +724,32 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         }
     }
     return true;
+  }
+
+  /// OK sur une chaîne : plusieurs qualités → on choisit, sinon on lance.
+  void _openChannel(LiveStream rep) {
+    final v = _variantsOf(rep);
+    if (v.length > 1) {
+      var i = v.indexWhere((x) => x.quality == _qualityPref);
+      setState(() {
+        _qualityFor = rep;
+        _qIndex = i < 0 ? 0 : i;
+      });
+      return;
+    }
+    _play(rep, bouquet: _stripBouquet ?? 'fav', list: _strip);
+    setState(() => _panel = _Panel.none);
+  }
+
+  Future<void> _chooseQuality(LiveVariant v) async {
+    _qualityPref = v.quality;
+    setState(() {
+      _qualityFor = null;
+      _panel = _Panel.none;
+    });
+    await _play(v.stream, bouquet: _stripBouquet ?? 'fav', list: _strip, exact: true);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(LiveTvScreen._kQuality, v.quality);
   }
 
   /// Télécommande du téléphone.
@@ -634,7 +797,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final l = await AppState.xtreamCodeRepository?.findLiveStreamById(streamId);
     if (l == null) return;
     await _loadFavorites();
-    await _play(l, bouquet: 'fav', list: _favorites);
+    await _play(l, bouquet: 'fav', list: _group(_favorites), exact: true);
   }
 
   // ---- Affichage -------------------------------------------------------------
@@ -713,6 +876,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 itemBuilder: (_, i) {
                   final e = entries[i];
                   final sel = _panel == _Panel.bouquets && i == _side;
+                  if (e.id == 'flags') return _flagsRow(sel);
                   final playing = e.id == _playingBouquet;
                   return MouseRegion(
                     cursor: SystemMouseCursors.click,
@@ -740,10 +904,19 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                       ),
                       child: Row(
                         children: [
-                          if (e.pinned)
+                          if (e.icon != null)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 10),
+                              child: Icon(
+                                e.icon,
+                                size: 19,
+                                color: sel ? Colors.black87 : (e.id == 'fav' ? Colors.amber : Colors.white70),
+                              ),
+                            ),
+                          if (e.flag.isNotEmpty && _countries.length > 1)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: Icon(Icons.push_pin, size: 15, color: sel ? Colors.black54 : Colors.amber),
+                              child: Text(e.flag, style: const TextStyle(fontSize: 15)),
                             ),
                           Expanded(
                             child: Text(
@@ -757,6 +930,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                               ),
                             ),
                           ),
+                          if (e.pinned) Icon(Icons.push_pin, size: 14, color: sel ? Colors.black54 : Colors.amber),
                           if (playing) Icon(Icons.graphic_eq, size: 16, color: sel ? Colors.black54 : Colors.redAccent),
                         ],
                       ),
@@ -774,6 +948,110 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// Drapeaux : touche un drapeau pour cacher / montrer les bouquets du pays.
+  Widget _flagsRow(bool sel) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: sel ? Colors.white12 : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        itemCount: _countries.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (_, j) {
+          final code = _countries[j];
+          final (flag, label) = LiveGrouping.flagOf(code);
+          final on = !_hiddenCountries.contains(code);
+          final focused = sel && j == _flagIndex;
+          return Tooltip(
+            message: '$label${on ? '' : ' (caché)'}',
+            child: GestureDetector(
+              onTap: () {
+                setState(() => _flagIndex = j);
+                _toggleCountry(code);
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: focused ? Colors.white : Colors.white.withValues(alpha: on ? 0.12 : 0.03),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: on ? Colors.white38 : Colors.transparent),
+                ),
+                child: Opacity(
+                  opacity: on ? 1 : 0.3,
+                  child: Text(flag, style: const TextStyle(fontSize: 20)),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Choix de la qualité au-dessus des chaînes.
+  Widget _buildQualityPicker(BuildContext context) {
+    final rep = _qualityFor!;
+    final v = _variantsOf(rep);
+    return Positioned(
+      left: 24 + _sideWidth(context) + 16,
+      bottom: 28 + 214 + 12,
+      child: _glass(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Qualité pour « ${LiveGrouping.clean(rep.name)} »',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var j = 0; j < v.length; j++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10),
+                      child: GestureDetector(
+                        onTap: () => _chooseQuality(v[j]),
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          onEnter: (_) => setState(() => _qIndex = j),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 120),
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: j == _qIndex ? Colors.white : Colors.white12,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              v[j].quality.isEmpty ? 'Standard' : v[j].quality,
+                              style: TextStyle(
+                                color: j == _qIndex ? Colors.black : Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -924,8 +1202,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Widget _channelTile(LiveStream l, int index, bool sel) {
-    final playing = l.streamId == _playing?.streamId;
-    final fav = _favorites.any((f) => f.streamId == l.streamId);
+    final cur = _playing;
+    final playing = cur != null && (_repOf[cur.streamId] ?? cur.streamId) == l.streamId;
+    final qualities = [for (final v in _variantsOf(l)) if (v.quality.isNotEmpty) v.quality];
+    final fav = _favorites.any((f) => (_repOf[f.streamId] ?? f.streamId) == l.streamId);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
@@ -960,10 +1240,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (fav) Icon(Icons.star, size: 14, color: sel ? Colors.orange : Colors.amber),
               ],
             ),
-            Expanded(child: Center(child: _logo(l.streamIcon, 64))),
-            const SizedBox(height: 4),
+            Expanded(child: Center(child: _logo(l.streamIcon, 58))),
+            if (qualities.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  qualities.join(' · '),
+                  style: TextStyle(
+                    color: sel ? Colors.deepPurple : Colors.lightBlueAccent,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 2),
             Text(
-              l.name,
+              LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name),
               maxLines: 2,
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
@@ -983,12 +1275,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Widget _buildBanner(Size size) {
     final l = _playing;
     if (l == null) return const SizedBox.shrink();
-    final i = _playingList.indexWhere((x) => x.streamId == l.streamId);
+    final rep = _repOf[l.streamId] ?? l.streamId;
+    final i = _playingList.indexWhere((x) => x.streamId == rep);
     final vol = _player.state.volume;
+    final q = LiveGrouping.qualityOf(l.name);
     return Positioned(
       left: 32,
       bottom: 32,
-      child: AnimatedOpacity(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: size.width * 0.6),
+        child: AnimatedOpacity(
         opacity: _banner && _panel == _Panel.none ? 1 : 0,
         duration: const Duration(milliseconds: 250),
         child: _glass(
@@ -999,14 +1295,32 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               children: [
                 SizedBox(width: 64, height: 64, child: _logo(l.streamIcon, 64)),
                 const SizedBox(width: 16),
-                Column(
+                Flexible(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '${i >= 0 ? '${i + 1}  ' : ''}${l.name}',
+                      '${i >= 0 ? '${i + 1}  ' : ''}${LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name)}'
+                      '${q.isEmpty ? '' : '  ·  $q'}',
                       style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
                     ),
+                    if (_epgNow != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'En ce moment : $_epgNow',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                      ),
+                      if (_epgNext != null)
+                        Text(
+                          'Ensuite : $_epgNext',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white60, fontSize: 13),
+                        ),
+                    ],
                     const SizedBox(height: 2),
                     Text(
                       '${_bouquetName(_playingBouquet)}  ·  $_time${vol < 100 ? '  ·  ${vol <= 0 ? '🔇' : '🔊 ${vol.round()} %'}' : ''}',
@@ -1019,10 +1333,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     ),
                   ],
                 ),
+                ),
               ],
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -1102,19 +1418,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 _buildBanner(size),
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
+                if (_panel == _Panel.channels && _qualityFor != null) _buildQualityPicker(context),
                 if (_desktop) _buildMouseBar(),
-                // Repère discret : version et étape (pour le diagnostic).
-                Positioned(
-                  right: 8,
-                  bottom: 4,
-                  child: IgnorePointer(
-                    child: Text(
-                      'v${UpdateService.currentBuild} · ${_bouquets.length} bouquets · ${_panel.name}'
-                      '${_hasPicture ? ' · image' : ''}',
-                      style: const TextStyle(color: Colors.white24, fontSize: 10),
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
