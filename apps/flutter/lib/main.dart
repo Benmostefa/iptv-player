@@ -1,3 +1,8 @@
+import 'package:flutter/services.dart';
+import 'package:another_iptv_player/services/tv_mode.dart';
+import 'package:another_iptv_player/services/weather_service.dart';
+import 'package:another_iptv_player/services/remote_control.dart';
+import 'package:another_iptv_player/widgets/tv_focus_ring.dart';
 import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/utils/rating_utils.dart';
 import 'package:another_iptv_player/services/favorite_lists.dart';
@@ -20,6 +25,9 @@ Future<void> main() async {
   await setupServiceLocator();
   await KidsMode.load();
   await ProfileService.load();
+  await TvMode.load();
+  await WeatherService.load();
+  RemoteControlServer.startIfEnabled();
   await FavoriteLists.load();
   await loadTmdbRatings();
   UpdateService.cleanupOldFiles();
@@ -60,8 +68,16 @@ class MyApp extends StatelessWidget {
       navigatorKey: appNavigatorKey,
       navigatorObservers: [MouseNavigationObserver.instance],
       // Boutons Retour / Avancer de la souris.
-      builder: (context, child) =>
-          MouseNavigationListener(child: child ?? const SizedBox.shrink()),
+      // Télécommande : OK / Entrée / bouton A valident l'élément choisi.
+      shortcuts: {
+        ...WidgetsApp.defaultShortcuts,
+        const SingleActivator(LogicalKeyboardKey.select): const ActivateIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonA): const ActivateIntent(),
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): const ActivateIntent(),
+      },
+      builder: (context, child) => TvFocusRing(
+        child: MouseNavigationListener(child: child ?? const SizedBox.shrink()),
+      ),
       home: AppInitializerScreen(),
       debugShowCheckedModeBanner: false,
     );

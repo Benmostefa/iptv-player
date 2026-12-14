@@ -4,6 +4,8 @@ import 'package:another_iptv_player/models/watch_history.dart';
 import 'package:another_iptv_player/repositories/user_preferences.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
+import 'package:another_iptv_player/services/tv_mode.dart';
+import 'package:another_iptv_player/widgets/tv_player_keys.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
@@ -945,7 +947,7 @@ class _PlayerWidgetState extends State<PlayerWidget>
       );
     }
 
-    return GestureDetector(
+    final body = GestureDetector(
       onVerticalDragEnd: (details) {
         if (_queue == null || _queue!.length <= 1) return;
 
@@ -999,6 +1001,15 @@ class _PlayerWidgetState extends State<PlayerWidget>
             _buildChannelListOverlay(context),
         ],
       ),
+    );
+    if (!TvMode.isTv) return body;
+    // Télé : lecteur piloté par la télécommande (OK, flèches, Menu).
+    return TvPlayerKeys(
+      player: _player,
+      isLive: contentItem.contentType == ContentType.liveStream,
+      title: () => contentItem.name,
+      onChannel: _changeChannel,
+      child: body,
     );
   }
 }

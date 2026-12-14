@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/settings/tv_settings_card.dart';
 import 'package:another_iptv_player/services/match_report.dart';
 import 'package:another_iptv_player/widgets/connections_dialogs.dart';
 import 'package:another_iptv_player/services/backup_service.dart';
@@ -133,6 +134,8 @@ class _GeneralSettingsWidgetState extends State<GeneralSettingsWidget> {
         : Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const TvSettingsCard(),
+        const SizedBox(height: 10),
         Card(
           child: ListTile(
             leading: const Icon(Icons.home),

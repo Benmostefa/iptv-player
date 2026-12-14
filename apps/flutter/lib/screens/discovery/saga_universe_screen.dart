@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/tv_tap.dart';
 import 'package:another_iptv_player/data/discovery_catalog.dart';
 import 'package:another_iptv_player/data/saga_lore.dart';
 import 'package:another_iptv_player/screens/actor_search_screen.dart';
@@ -284,8 +285,9 @@ class _HoverState extends State<_Hover> {
       onEnter: (_) => setState(() => _on = true),
       onExit: (_) => setState(() => _on = false),
       cursor: widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
-      child: GestureDetector(
+      child: TvTap(
         onTap: widget.onTap,
+        onFocusChange: (f) => setState(() => _on = f),
         child: AnimatedScale(
           scale: _on ? 1.03 : 1.0,
           duration: const Duration(milliseconds: 180),

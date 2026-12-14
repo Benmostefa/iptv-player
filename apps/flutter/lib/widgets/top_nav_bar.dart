@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/screens/remote_screen.dart';
+import 'package:another_iptv_player/widgets/clock_weather.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/utils/app_brand.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
@@ -95,6 +97,7 @@ class TopNavBar extends StatelessWidget {
                 onPressed: onRefresh,
               ),
               const SizedBox(width: 8),
+              const ClockWeather(),
               const ProfileSwitchButton(),
               ProfileButton(playlist: playlist, onRenewed: onRenewed),
               const SizedBox(width: 16),
@@ -155,9 +158,18 @@ class TopNavBar extends StatelessWidget {
                           showConnectionTest(context);
                         case 'refresh':
                           onRefresh();
+                        case 'remote':
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const RemoteScreen()),
+                          );
                       }
                     },
                     itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'remote',
+                        child: ListTile(leading: Icon(Icons.settings_remote), title: Text('Télécommande de la télé')),
+                      ),
                       PopupMenuItem(
                         value: 'actor',
                         child: ListTile(leading: Icon(Icons.person_search), title: Text('Recherche par acteur')),

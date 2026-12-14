@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/tv_tap.dart';
 import 'package:another_iptv_player/utils/title_normalizer.dart';
 import 'package:another_iptv_player/utils/content_grouping.dart';
 import 'dart:async';
@@ -227,8 +228,9 @@ class _ResumeCardState extends State<_ResumeCard> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
+        child: TvTap(
           onTap: widget.onTap,
+          onFocusChange: (f) => setState(() => _hover = f),
           // Appui long (téléphone) ou clic droit (PC) : retirer / déjà vu.
           onLongPress: () => _showOptions(context),
           onSecondaryTap: () => _showOptions(context),

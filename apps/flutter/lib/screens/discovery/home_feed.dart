@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/tv_tap.dart';
 import 'package:another_iptv_player/utils/image_utils.dart';
 import 'dart:async';
 
@@ -1470,7 +1471,8 @@ class _CharacterCircleState extends State<CharacterCircle> {
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
+        child: TvTap(
+          onFocusChange: (f) => setState(() => _hover = f),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(

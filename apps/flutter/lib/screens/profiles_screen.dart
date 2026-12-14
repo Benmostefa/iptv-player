@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/widgets/tv_tap.dart';
 import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:flutter/material.dart';
 
@@ -83,7 +84,14 @@ class _WhoIsWatchingScreenState extends State<WhoIsWatchingScreen> {
                     spacing: w < 600 ? 18 : 32,
                     runSpacing: 24,
                     children: [
-                      for (final p in profiles) _ProfileTile(profile: p, size: tile, manage: _manage, onTap: () => _choose(p)),
+                      for (final p in profiles)
+                        _ProfileTile(
+                          profile: p,
+                          size: tile,
+                          manage: _manage,
+                          autofocus: p == profiles.first,
+                          onTap: () => _choose(p),
+                        ),
                       if (profiles.length < 6) _AddTile(size: tile, onTap: () => _edit(null)),
                     ],
                   ),
@@ -114,7 +122,14 @@ class _ProfileTile extends StatefulWidget {
   final double size;
   final bool manage;
   final VoidCallback onTap;
-  const _ProfileTile({required this.profile, required this.size, required this.manage, required this.onTap});
+  final bool autofocus;
+  const _ProfileTile({
+    required this.profile,
+    required this.size,
+    required this.manage,
+    required this.onTap,
+    this.autofocus = false,
+  });
 
   @override
   State<_ProfileTile> createState() => _ProfileTileState();
@@ -130,11 +145,12 @@ class _ProfileTileState extends State<_ProfileTile> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
+      child: TvTap(
         onTap: widget.onTap,
-        child: Focus(
-          onFocusChange: (f) => setState(() => _hover = f),
-          child: SizedBox(
+        autofocus: widget.autofocus,
+        onFocusChange: (f) => setState(() => _hover = f),
+        child: Builder(
+          builder: (_) => SizedBox(
             width: widget.size,
             child: Column(
               children: [
@@ -179,7 +195,7 @@ class _AddTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return TvTap(
       onTap: onTap,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -286,7 +302,7 @@ class _ProfileEditDialogState extends State<ProfileEditDialog> {
                 runSpacing: 8,
                 children: [
                   for (var i = 0; i < ProfileAvatars.all.length; i++)
-                    GestureDetector(
+                    TvTap(
                       onTap: () => setState(() => _avatar = i),
                       child: MouseRegion(
                         cursor: SystemMouseCursors.click,
