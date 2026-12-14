@@ -34,7 +34,12 @@ class _Entry {
 /// OK ouvre la barre des bouquets (à gauche, transparente), puis les chaînes
 /// du bouquet s'affichent sur une ligne en bas, sans cacher l'image.
 class LiveTvScreen extends StatefulWidget {
-  const LiveTvScreen({super.key});
+  /// Dans la page « TV » (barre du haut visible), ou plein écran.
+  final bool embedded;
+
+  /// PC : passer tout de suite la fenêtre en plein écran.
+  final bool startFullscreen;
+  const LiveTvScreen({super.key, this.embedded = false, this.startFullscreen = false});
 
   static int _open = 0;
   static bool get isOpen => _open > 0;
@@ -102,6 +107,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     WakelockPlus.enable();
     _remote = EventBus().on<String>('remote_player').listen(_onRemote);
     LiveTvScreen.remotePlay = playFromRemote;
+    if (widget.startFullscreen && _desktop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
+    }
     _clock = Timer.periodic(const Duration(seconds: 20), (_) => setState(() => _now = DateTime.now()));
     _init();
   }
@@ -126,37 +134,68 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   // ---- Données ---------------------------------------------------------------
 
-  Future<void> _init() async {
-    final repo = AppState.xtreamCodeRepository;
-    if (repo == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
-    _bouquets = await repo.getLiveCategories() ?? const [];
-    await _loadFavorites();
+  String? _error;
 
-    // Dernière chaîne regardée : elle démarre tout de suite.
-    LiveStream? last;
-    String? lastBouquet;
+  Future<void> _init() async {
     try {
-      final raw = prefs.getString(LiveTvScreen._kLast);
-      if (raw != null) {
-        final j = json.decode(raw) as Map;
-        last = await repo.findLiveStreamById('${j['id']}');
-        lastBouquet = j['bouquet'] as String?;
+      final repo = AppState.xtreamCodeRepository;
+      if (repo == null) {
+        setState(() => _error = 'Abonnement pas encore chargé. Reviens dans un instant.');
+        return;
       }
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {});
-    if (last != null) {
-      if (!mounted || !await ConnectionGuard.confirm(context)) {
+      final prefs = await SharedPreferences.getInstance();
+      _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
+      _bouquets = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const [];
+      if (!mounted) return;
+      setState(() {});
+      // Les favoris arrivent en arrière-plan (ne bloquent pas l'affichage).
+      unawaited(_loadFavorites().then((_) {
+        if (mounted) setState(() {});
+      }));
+
+      // Dernière chaîne regardée : elle démarre tout de suite.
+      LiveStream? last;
+      String? lastBouquet;
+      try {
+        final raw = prefs.getString(LiveTvScreen._kLast);
+        if (raw != null) {
+          final j = json.decode(raw) as Map;
+          last = await repo.findLiveStreamById('${j['id']}').timeout(const Duration(seconds: 10));
+          lastBouquet = j['bouquet'] as String?;
+        }
+      } catch (_) {}
+      if (!mounted) return;
+      if (last == null) {
+        _openBouquets();
+        return;
+      }
+      if (!widget.embedded && !await ConnectionGuard.confirm(context)) {
         if (mounted) Navigator.of(context).maybePop();
         return;
       }
-      final list = await _channelsOf(lastBouquet ?? last.categoryId);
-      await _play(last, bouquet: lastBouquet ?? last.categoryId, list: list);
-    } else {
+      var bouquet = lastBouquet ?? last.categoryId;
+      if (bouquet == 'fav') bouquet = last.categoryId; // les favoris peuvent ne pas être prêts
+      final list = await _channelsOf(bouquet).timeout(const Duration(seconds: 15), onTimeout: () => [last!]);
+      await _play(last, bouquet: bouquet, list: list.isEmpty ? [last] : list);
+    } catch (e) {
+      debugPrint('TV en direct : $e');
+      if (!mounted) return;
+      setState(() => _error = 'Impossible de charger les chaînes : $e');
       _openBouquets();
     }
+  }
+
+  /// Après le plein écran : reprendre la chaîne en cours ici.
+  Future<void> _resume() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final j = json.decode(prefs.getString(LiveTvScreen._kLast) ?? '') as Map;
+      final l = await AppState.xtreamCodeRepository?.findLiveStreamById('${j['id']}');
+      if (l != null && mounted) {
+        final b = '${j['bouquet'] ?? l.categoryId}';
+        await _play(l, bouquet: b, list: await _channelsOf(b));
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadFavorites() async {
@@ -313,6 +352,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _toggleFullscreen() async {
+    if (widget.embedded) {
+      // Ouvre la TV en plein écran, puis reprend ici en revenant.
+      await _player.stop();
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LiveTvScreen(startFullscreen: true)));
+      if (mounted) {
+        _focus.requestFocus();
+        _resume();
+      }
+      return;
+    }
     if (!_desktop) return;
     if (_fullscreen) {
       await defaultExitNativeFullscreen();
@@ -372,7 +422,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           _toggleFullscreen();
         } else if (k == LogicalKeyboardKey.escape && _fullscreen) {
           _toggleFullscreen();
-        } else if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.backspace) {
+        } else if ((k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.backspace) && !widget.embedded) {
           Navigator.of(context).maybePop();
         } else if (back) {
           return false; // laisse « Retour » fermer l'écran
@@ -743,11 +793,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           ),
           child: Row(
             children: [
-              IconButton(
-                tooltip: 'Retour (Échap)',
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-              ),
+              if (!widget.embedded)
+                IconButton(
+                  tooltip: 'Retour (Échap)',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -883,9 +934,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final size = MediaQuery.sizeOf(context);
     return PopScope(
       // Retour ferme d'abord les panneaux, puis l'écran.
-      canPop: _panel == _Panel.none,
+      canPop: widget.embedded || _panel == _Panel.none,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _handle(LogicalKeyboardKey.goBack);
+        if (!didPop && !widget.embedded) _handle(LogicalKeyboardKey.goBack);
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -903,7 +954,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: Stack(
               children: [
                 Positioned.fill(child: Video(controller: _video, controls: NoVideoControls)),
-                if (_playing == null && _panel == _Panel.none)
+                if (_error != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                    ),
+                  )
+                else if (_playing == null && _panel == _Panel.none)
                   const Center(child: CircularProgressIndicator()),
                 _buildBanner(size),
                 if (_panel != _Panel.none) _buildSide(context, size),

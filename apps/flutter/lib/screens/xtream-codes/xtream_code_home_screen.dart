@@ -173,8 +173,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
           TopNavBar(
             currentIndex: controller.currentIndex,
             onSelect: (i) {
-              // Télé et PC : « TV » ouvre la TV en direct (bouquets, chaînes).
-              if (i == 1 && (TvMode.isTv || Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+              // Télé : « TV » ouvre la TV en direct en plein écran.
+              if (i == 1 && TvMode.isTv) {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen()));
                 return;
               }
@@ -224,11 +224,16 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
         key: ValueKey('watch_history_${controller.currentIndex}'),
         playlistId: widget.playlist.id,
       ),
-      _buildContentPage(
-        controller.liveCategories!,
-        ContentType.liveStream,
-        controller,
-      ),
+      // PC : la TV en direct (bouquets, chaînes) sous la barre du haut ;
+      // elle n'existe que quand l'onglet est ouvert (le son s'arrête ailleurs).
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
+        controller.currentIndex == 1 ? const LiveTvScreen(embedded: true) : const SizedBox.shrink()
+      else
+        _buildContentPage(
+          controller.liveCategories!,
+          ContentType.liveStream,
+          controller,
+        ),
       _buildContentPage(
         controller.movieCategories,
         ContentType.vod,
