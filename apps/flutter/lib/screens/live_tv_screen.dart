@@ -11,6 +11,7 @@ import 'package:another_iptv_player/repositories/favorites_repository.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
+import 'package:another_iptv_player/services/update_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -1049,7 +1050,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             // double-clic = plein écran.
             onTap: () => _panel == _Panel.none ? _openBouquets() : setState(() => _panel = _Panel.none),
             onDoubleTap: _desktop ? _toggleFullscreen : null,
+            // Toute la place disponible : sans « expand », la pile pouvait
+            // prendre une taille nulle et tout disparaissait (écran noir).
             child: Stack(
+              fit: StackFit.expand,
               children: [
                 Positioned.fill(child: Video(controller: _video, controls: NoVideoControls)),
                 if (_error != null)
@@ -1099,6 +1103,18 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
                 if (_desktop) _buildMouseBar(),
+                // Repère discret : version et étape (pour le diagnostic).
+                Positioned(
+                  right: 8,
+                  bottom: 4,
+                  child: IgnorePointer(
+                    child: Text(
+                      'v${UpdateService.currentBuild} · ${_bouquets.length} bouquets · ${_panel.name}'
+                      '${_hasPicture ? ' · image' : ''}',
+                      style: const TextStyle(color: Colors.white24, fontSize: 10),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

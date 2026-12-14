@@ -24,6 +24,17 @@ import 'utils/mouse_navigation.dart';
 Future<void> main() async {
   await setupServiceLocator();
   await KidsMode.load();
+  // Erreur d'affichage : un message lisible au lieu d'un écran vide.
+  ErrorWidget.builder = (details) => Container(
+        color: const Color(0xFF1A1A1A),
+        padding: const EdgeInsets.all(16),
+        alignment: Alignment.center,
+        child: Text(
+          'Erreur d\'affichage : ${details.exceptionAsString()}',
+          style: const TextStyle(color: Colors.orangeAccent, fontSize: 13),
+          textDirection: TextDirection.ltr,
+        ),
+      );
   await ProfileService.load();
   await TvMode.load();
   await WeatherService.load();
