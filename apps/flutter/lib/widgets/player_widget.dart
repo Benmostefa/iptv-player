@@ -5,7 +5,7 @@ import 'package:another_iptv_player/repositories/user_preferences.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
-import 'package:another_iptv_player/widgets/tv_player_keys.dart';
+import 'package:another_iptv_player/widgets/tv_player_controls.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/watch_history_service.dart';
 import 'package:another_iptv_player/utils/get_playlist_type.dart';
