@@ -225,9 +225,9 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
         playlistId: widget.playlist.id,
       ),
       // PC : la TV en direct (bouquets, chaînes) sous la barre du haut ;
-      // elle n'existe que quand l'onglet est ouvert (le son s'arrête ailleurs).
+      // la chaîne ne joue que quand l'onglet est ouvert.
       if (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
-        controller.currentIndex == 1 ? const LiveTvScreen(embedded: true) : const SizedBox.shrink()
+        LiveTvScreen(embedded: true, active: controller.currentIndex == 1)
       else
         _buildContentPage(
           controller.liveCategories!,

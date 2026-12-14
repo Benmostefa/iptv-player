@@ -39,7 +39,10 @@ class LiveTvScreen extends StatefulWidget {
 
   /// PC : passer tout de suite la fenêtre en plein écran.
   final bool startFullscreen;
-  const LiveTvScreen({super.key, this.embedded = false, this.startFullscreen = false});
+
+  /// Page « TV » affichée (sinon la chaîne s'arrête).
+  final bool active;
+  const LiveTvScreen({super.key, this.embedded = false, this.startFullscreen = false, this.active = true});
 
   static int _open = 0;
   static bool get isOpen => _open > 0;
@@ -110,8 +113,35 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     if (widget.startFullscreen && _desktop) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
     }
-    _clock = Timer.periodic(const Duration(seconds: 20), (_) => setState(() => _now = DateTime.now()));
+    _clock = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+    if (widget.active) _start();
+  }
+
+  bool _started = false;
+
+  void _start() {
+    if (_started) {
+      // Retour sur l'onglet : les bouquets s'ouvrent, la chaîne reprend.
+      _openBouquets(autoClose: false);
+      _resume();
+      return;
+    }
+    _started = true;
     _init();
+  }
+
+  @override
+  void didUpdateWidget(covariant LiveTvScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) {
+      _start();
+      _focus.requestFocus();
+    } else if (!widget.active && old.active) {
+      _player.stop();
+      if (mounted) setState(() => _panel = _Panel.none);
+    }
   }
 
   @override
@@ -174,7 +204,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
       _bouquets = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const [];
       if (!mounted) return;
-      setState(() {});
+      // Les bouquets s'affichent tout de suite ; la dernière chaîne se
+      // charge derrière pendant qu'on navigue.
+      _status = '';
+      _openBouquets(autoClose: false);
       // Les favoris arrivent en arrière-plan (ne bloquent pas l'affichage).
       unawaited(_loadFavorites().then((_) {
         if (mounted) setState(() {});
@@ -194,10 +227,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (!mounted) return;
       if (last == null) {
         setState(() => _status = 'Choisis une chaîne dans les bouquets.');
-        _openBouquets();
         return;
       }
-      setState(() => _status = 'Lancement de « ${last!.name} »…');
+      final first = last;
+      final i = _entries.indexWhere((e) => e.id == (lastBouquet ?? first.categoryId));
+      setState(() {
+        _status = 'Lancement de « ${first.name} »…';
+        if (i >= 0 && _panel == _Panel.bouquets) _side = i;
+      });
+      _scrollSide();
       if (!widget.embedded && !await ConnectionGuard.confirm(context)) {
         if (mounted) Navigator.of(context).maybePop();
         return;
@@ -342,7 +380,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     });
   }
 
-  void _openBouquets() {
+  void _openBouquets({bool autoClose = true}) {
     final entries = _entries;
     var i = entries.indexWhere((e) => e.id == (_playingBouquet ?? 'fav'));
     if (i < 0) i = 0;
@@ -351,7 +389,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _side = i;
     });
     _scrollSide();
-    _touch();
+    if (autoClose) _touch();
   }
 
   void _scrollSide() {
@@ -1001,7 +1039,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         backgroundColor: Colors.black,
         body: Focus(
           focusNode: _focus,
-          autofocus: true,
+          autofocus: widget.active,
+          canRequestFocus: widget.active,
           onKeyEvent: _onKey,
           child: MouseRegion(
             onHover: (_) => _onMouseMove(),
@@ -1018,6 +1057,30 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     child: Padding(
                       padding: const EdgeInsets.all(32),
                       child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                    ),
+                  )
+                else if (!_hasPicture && _panel != _Panel.none && _status.isNotEmpty)
+                  Positioned(
+                    right: 32,
+                    top: 24,
+                    child: _glass(
+                      radius: 14,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!_status.contains('ne répond pas') && !_status.startsWith('Choisis'))
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            const SizedBox(width: 10),
+                            Text(_status, style: const TextStyle(color: Colors.white70)),
+                          ],
+                        ),
+                      ),
                     ),
                   )
                 else if (!_hasPicture && _panel == _Panel.none)
