@@ -380,49 +380,68 @@ class _RemoteScreenState extends State<RemoteScreen> {
         }
         final live = favs.where((f) => f.type == 'liveStream').toList();
         final other = favs.where((f) => f.type != 'liveStream').toList();
-        Widget tile(RemoteFavorite f) => Material(
-              color: _panel,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  RemoteControlClient.play(f);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('« ${f.name} » lancé sur la télé'), duration: const Duration(seconds: 2)),
-                  );
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: f.image.isEmpty
-                            ? const Icon(Icons.live_tv, color: Colors.white38, size: 36)
-                            : Image.network(
-                                f.image,
-                                fit: BoxFit.contain,
-                                errorBuilder: (_, __, ___) => const Icon(Icons.live_tv, color: Colors.white38, size: 36),
-                              ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        f.name,
-                        maxLines: 2,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
-                      ),
-                    ],
+        // Tuiles façon « Channels » : logo en grand sur un fond lumineux.
+        const glows = [
+          [Color(0xFF8E2DE2), Color(0xFF4A00E0)],
+          [Color(0xFFE53935), Color(0xFF8E0E00)],
+          [Color(0xFF00B09B), Color(0xFF096B5B)],
+          [Color(0xFF2F80ED), Color(0xFF0B3B8C)],
+          [Color(0xFFF2994A), Color(0xFF9A3A0A)],
+          [Color(0xFFEC008C), Color(0xFF6A0047)],
+        ];
+        Widget tile(RemoteFavorite f) {
+          final g = glows[f.name.hashCode.abs() % glows.length];
+          return GestureDetector(
+            onTap: () {
+              RemoteControlClient.play(f);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('« ${f.name} » sur la télé'), duration: const Duration(seconds: 2)),
+              );
+            },
+            child: Column(
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      gradient: LinearGradient(colors: g, begin: Alignment.topLeft, end: Alignment.bottomRight),
+                      boxShadow: [BoxShadow(color: g.first.withValues(alpha: 0.45), blurRadius: 14, offset: const Offset(0, 4))],
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+                    ),
+                    padding: const EdgeInsets.all(14),
+                    child: Center(
+                      child: f.image.isEmpty
+                          ? Text(
+                              f.name,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+                            )
+                          : Image.network(
+                              f.image,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Icon(Icons.live_tv, color: Colors.white70, size: 40),
+                            ),
+                    ),
                   ),
                 ),
-              ),
-            );
+                const SizedBox(height: 6),
+                Text(
+                  f.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          );
+        }
         SliverGrid grid(List<RemoteFavorite> list) => SliverGrid(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 130,
-                childAspectRatio: 0.95,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
+                maxCrossAxisExtent: 125,
+                childAspectRatio: 0.82,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 14,
               ),
               delegate: SliverChildBuilderDelegate((_, i) => tile(list[i]), childCount: list.length),
             );
@@ -437,7 +456,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
           child: CustomScrollView(
             slivers: [
               if (live.isNotEmpty) ...[
-                title('Chaînes TV favorites'),
+                title('Chaînes'),
                 SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 12), sliver: grid(live)),
               ],
               if (other.isNotEmpty) ...[

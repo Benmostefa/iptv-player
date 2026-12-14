@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/live_tv_screen.dart';
 import 'dart:io';
 
 import 'package:another_iptv_player/screens/remote_screen.dart';
@@ -79,6 +80,25 @@ class _TvSettingsCardState extends State<TvSettingsCard> {
                 if (mounted) setState(() {});
               }),
             ),
+            FutureBuilder<bool>(
+              future: LiveTvScreen.startOnLaunch(),
+              builder: (_, snap) => SwitchListTile(
+                title: const Text('Télé : démarrer sur la dernière chaîne'),
+                subtitle: const Text('À chaque lancement, la TV en direct s\'ouvre en plein écran'),
+                value: snap.data ?? true,
+                onChanged: (v) async {
+                  await LiveTvScreen.setStartOnLaunch(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            if (TvMode.isTv)
+              ListTile(
+                leading: const Icon(Icons.live_tv),
+                title: const Text('Ouvrir la TV en direct'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen())),
+              ),
             _row(
               'Heure et météo en haut',
               Text('Ville : ${WeatherService.cityName ?? 'automatique (d\'après ta connexion)'}  —  touche ici pour la changer'),

@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/screens/live_tv_screen.dart';
+import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/widgets/top_nav_bar.dart';
@@ -35,6 +37,7 @@ class XtreamCodeHomeScreen extends StatefulWidget {
 }
 
 class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
+  static bool _liveStarted = false;
   late XtreamCodeHomeController _controller;
   static const double _desktopBreakpoint = 900.0;
   static const double _largeScreenBreakpoint = 1200.0;
@@ -59,12 +62,21 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     // « Qui regarde ? » au lancement, s'il y a plusieurs profils.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await ProfileService.load();
-      if (!mounted || !ProfileService.hasSeveral || ProfileService.pickedThisLaunch) return;
-      ProfileService.pickedThisLaunch = true;
-      await Navigator.of(context).push(MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => const WhoIsWatchingScreen(atStartup: true),
-      ));
+      if (!mounted) return;
+      if (ProfileService.hasSeveral && !ProfileService.pickedThisLaunch) {
+        ProfileService.pickedThisLaunch = true;
+        await Navigator.of(context).push(MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => const WhoIsWatchingScreen(atStartup: true),
+        ));
+      }
+      // Télé : la dernière chaîne regardée démarre en plein écran.
+      if (mounted && TvMode.isTv && !_liveStarted && await LiveTvScreen.startOnLaunch()) {
+        _liveStarted = true;
+        if (mounted) {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LiveTvScreen()));
+        }
+      }
     });
   }
 
@@ -159,7 +171,14 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
         children: [
           TopNavBar(
             currentIndex: controller.currentIndex,
-            onSelect: controller.onNavigationTap,
+            onSelect: (i) {
+              // Télé : « TV » ouvre la TV en direct plein écran.
+              if (i == 1 && TvMode.isTv) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen()));
+                return;
+              }
+              controller.onNavigationTap(i);
+            },
             onSearch: () => _navigateToSearch(
               context,
               controller.currentIndex == 1

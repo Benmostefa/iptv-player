@@ -11,6 +11,8 @@ import 'package:another_iptv_player/widgets/tv_player_controls.dart';
 import 'package:another_iptv_player/repositories/favorites_repository.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:another_iptv_player/widgets/watch_history/favorites_section.dart';
+import 'package:another_iptv_player/screens/live_tv_screen.dart';
+import 'package:another_iptv_player/models/content_type.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -172,6 +174,11 @@ class RemoteControlServer {
     }
     if (key == null) return;
     final node = FocusManager.instance.primaryFocus;
+    // TV en direct ouverte : elle gère toutes les touches (bouquets, chaînes).
+    if (LiveTvScreen.isOpen && key != 'home') {
+      EventBus().emit('remote_player', key);
+      return;
+    }
     // Lecteur ouvert : il gère lui-même OK, flèches et Menu.
     if (TvPlayerKeys.isOpen && key != 'back' && key != 'home') {
       EventBus().emit('remote_player', key);
@@ -228,6 +235,12 @@ class RemoteControlServer {
       final favs = await repo.getAllFavorites();
       final fav = favs.where((f) => f.id == m['id']).firstOrNull;
       if (fav == null) return;
+      // TV en direct ouverte : la chaîne y change directement.
+      final live = LiveTvScreen.remotePlay;
+      if (fav.contentType == ContentType.liveStream && live != null) {
+        await live(fav.streamId);
+        return;
+      }
       final item = await repo.getContentItemFromFavorite(fav) ?? FavoritesSection.favoriteToContentItem(fav);
       final nav = appNavigatorKey.currentState;
       if (nav == null) return;

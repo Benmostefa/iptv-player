@@ -1,0 +1,776 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui';
+
+import 'package:another_iptv_player/models/category.dart';
+import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/models/live_stream.dart';
+import 'package:another_iptv_player/models/playlist_content_model.dart';
+import 'package:another_iptv_player/repositories/favorites_repository.dart';
+import 'package:another_iptv_player/services/app_state.dart';
+import 'package:another_iptv_player/services/connection_guard.dart';
+import 'package:another_iptv_player/services/event_bus.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+enum _Panel { none, bouquets, channels }
+
+/// Une entrée de la barre des bouquets.
+class _Entry {
+  final String id; // id du bouquet, 'fav' (chaînes favorites) ou 'more'
+  final String name;
+  final bool pinned;
+  const _Entry(this.id, this.name, {this.pinned = false});
+}
+
+/// TV en direct façon télé : la dernière chaîne démarre en plein écran ;
+/// OK ouvre la barre des bouquets (à gauche, transparente), puis les chaînes
+/// du bouquet s'affichent sur une ligne en bas, sans cacher l'image.
+class LiveTvScreen extends StatefulWidget {
+  const LiveTvScreen({super.key});
+
+  static int _open = 0;
+  static bool get isOpen => _open > 0;
+
+  /// Favori « chaîne » lancé depuis le téléphone pendant que cet écran est ouvert.
+  static Future<void> Function(String streamId)? remotePlay;
+
+  static const _kLast = 'last_live_channel_v1';
+  static const _kStart = 'tv_start_live_v1';
+
+  /// Télé : démarrer sur la dernière chaîne (réglage, oui par défaut).
+  static Future<bool> startOnLaunch() async {
+    final p = await SharedPreferences.getInstance();
+    return p.getBool(_kStart) ?? true;
+  }
+
+  static Future<void> setStartOnLaunch(bool v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(_kStart, v);
+  }
+  static const _kPinned = 'pinned_bouquets_v1';
+
+  @override
+  State<LiveTvScreen> createState() => _LiveTvScreenState();
+}
+
+class _LiveTvScreenState extends State<LiveTvScreen> {
+  late final Player _player = Player();
+  late final VideoController _video = VideoController(_player);
+  final _focus = FocusNode(debugLabel: 'live-tv');
+  final _sideScroll = ScrollController();
+  StreamSubscription? _remote;
+  Timer? _clock;
+  Timer? _bannerTimer;
+  Timer? _panelTimer;
+
+  List<Category> _bouquets = const [];
+  Set<String> _pinned = {};
+  bool _showAll = false;
+  List<LiveStream> _favorites = const [];
+
+  LiveStream? _playing;
+  String? _playingBouquet;
+  List<LiveStream> _playingList = const [];
+
+  _Panel _panel = _Panel.none;
+  int _side = 0;
+  String? _stripBouquet;
+  List<LiveStream> _strip = const [];
+  int _stripIndex = 0;
+  bool _loadingStrip = false;
+  bool _banner = false;
+  DateTime _now = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    LiveTvScreen._open++;
+    WakelockPlus.enable();
+    _remote = EventBus().on<String>('remote_player').listen(_onRemote);
+    LiveTvScreen.remotePlay = playFromRemote;
+    _clock = Timer.periodic(const Duration(seconds: 20), (_) => setState(() => _now = DateTime.now()));
+    _init();
+  }
+
+  @override
+  void dispose() {
+    LiveTvScreen._open--;
+    if (LiveTvScreen.remotePlay == playFromRemote) LiveTvScreen.remotePlay = null;
+    ConnectionGuard.lastPlaybackEnd = DateTime.now();
+    WakelockPlus.disable();
+    _remote?.cancel();
+    _clock?.cancel();
+    _bannerTimer?.cancel();
+    _panelTimer?.cancel();
+    _player.dispose();
+    _focus.dispose();
+    _sideScroll.dispose();
+    super.dispose();
+  }
+
+  // ---- Données ---------------------------------------------------------------
+
+  Future<void> _init() async {
+    final repo = AppState.xtreamCodeRepository;
+    if (repo == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    _pinned = (prefs.getStringList(LiveTvScreen._kPinned) ?? const []).toSet();
+    _bouquets = await repo.getLiveCategories() ?? const [];
+    await _loadFavorites();
+
+    // Dernière chaîne regardée : elle démarre tout de suite.
+    LiveStream? last;
+    String? lastBouquet;
+    try {
+      final raw = prefs.getString(LiveTvScreen._kLast);
+      if (raw != null) {
+        final j = json.decode(raw) as Map;
+        last = await repo.findLiveStreamById('${j['id']}');
+        lastBouquet = j['bouquet'] as String?;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {});
+    if (last != null) {
+      if (!mounted || !await ConnectionGuard.confirm(context)) {
+        if (mounted) Navigator.of(context).maybePop();
+        return;
+      }
+      final list = await _channelsOf(lastBouquet ?? last.categoryId);
+      await _play(last, bouquet: lastBouquet ?? last.categoryId, list: list);
+    } else {
+      _openBouquets();
+    }
+  }
+
+  Future<void> _loadFavorites() async {
+    try {
+      final repo = AppState.xtreamCodeRepository!;
+      final favs = await FavoritesRepository().getFavoritesByContentType(ContentType.liveStream);
+      final out = <LiveStream>[];
+      for (final f in favs) {
+        final l = await repo.findLiveStreamById(f.streamId);
+        if (l != null) out.add(l);
+      }
+      _favorites = out;
+    } catch (_) {}
+  }
+
+  Future<List<LiveStream>> _channelsOf(String bouquet) async {
+    if (bouquet == 'fav') return _favorites;
+    final repo = AppState.xtreamCodeRepository;
+    if (repo == null) return const [];
+    return await repo.getLiveChannelsByCategoryId(categoryId: bouquet) ?? const [];
+  }
+
+  List<_Entry> get _entries {
+    final pinned = _bouquets.where((b) => _pinned.contains(b.categoryId)).toList();
+    final rest = _bouquets.where((b) => !_pinned.contains(b.categoryId)).toList();
+    return [
+      const _Entry('fav', '★  Chaînes favorites'),
+      for (final b in pinned) _Entry(b.categoryId, b.categoryName, pinned: true),
+      _Entry('more', _showAll ? '−  Masquer les autres bouquets' : '+  Tous les bouquets (${rest.length})'),
+      if (_showAll)
+        for (final b in rest) _Entry(b.categoryId, b.categoryName),
+    ];
+  }
+
+  String _bouquetName(String? id) {
+    if (id == 'fav') return 'Chaînes favorites';
+    return _bouquets.where((b) => b.categoryId == id).firstOrNull?.categoryName ?? '';
+  }
+
+  // ---- Lecture ---------------------------------------------------------------
+
+  ContentItem _item(LiveStream l) =>
+      ContentItem(l.streamId, l.name, l.streamIcon, ContentType.liveStream, liveStream: l);
+
+  Future<void> _play(LiveStream l, {required String bouquet, required List<LiveStream> list}) async {
+    setState(() {
+      _playing = l;
+      _playingBouquet = bouquet;
+      _playingList = list;
+    });
+    _flashBanner();
+    try {
+      await _player.open(Media(_item(l).url), play: true);
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(LiveTvScreen._kLast, json.encode({'id': l.streamId, 'bouquet': bouquet}));
+  }
+
+  void _zap(int delta) {
+    final list = _playingList;
+    final cur = _playing;
+    if (list.isEmpty || cur == null) return;
+    var i = list.indexWhere((x) => x.streamId == cur.streamId);
+    i = (i + delta) % list.length;
+    if (i < 0) i += list.length;
+    _play(list[i], bouquet: _playingBouquet ?? '', list: list);
+  }
+
+  void _flashBanner() {
+    _bannerTimer?.cancel();
+    setState(() => _banner = true);
+    _bannerTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _banner = false);
+    });
+  }
+
+  // ---- Panneaux --------------------------------------------------------------
+
+  /// Les panneaux se ferment seuls après un moment sans touche.
+  void _touch() {
+    _panelTimer?.cancel();
+    if (_panel == _Panel.none) return;
+    _panelTimer = Timer(const Duration(seconds: 20), () {
+      if (mounted && _playing != null) setState(() => _panel = _Panel.none);
+    });
+  }
+
+  void _openBouquets() {
+    final entries = _entries;
+    var i = entries.indexWhere((e) => e.id == (_playingBouquet ?? 'fav'));
+    if (i < 0) i = 0;
+    setState(() {
+      _panel = _Panel.bouquets;
+      _side = i;
+    });
+    _scrollSide();
+    _touch();
+  }
+
+  void _scrollSide() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_sideScroll.hasClients) return;
+      final target = (_side * 52.0) - _sideScroll.position.viewportDimension / 2 + 26;
+      _sideScroll.animateTo(
+        target.clamp(0.0, _sideScroll.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  Future<void> _openStrip(String bouquet) async {
+    setState(() {
+      _panel = _Panel.channels;
+      _stripBouquet = bouquet;
+      _loadingStrip = true;
+      _strip = const [];
+    });
+    final list = await _channelsOf(bouquet);
+    if (!mounted || _stripBouquet != bouquet) return;
+    final cur = _playing;
+    var i = cur == null ? 0 : list.indexWhere((x) => x.streamId == cur.streamId);
+    setState(() {
+      _strip = list;
+      _stripIndex = i < 0 ? 0 : i;
+      _loadingStrip = false;
+    });
+    _touch();
+  }
+
+  Future<void> _togglePin(String id) async {
+    if (id == 'fav' || id == 'more') return;
+    setState(() {
+      if (!_pinned.remove(id)) _pinned.add(id);
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(LiveTvScreen._kPinned, _pinned.toList());
+    final i = _entries.indexWhere((e) => e.id == id);
+    if (i >= 0) setState(() => _side = i);
+    _scrollSide();
+  }
+
+  Future<void> _toggleFavorite(LiveStream l) async {
+    final added = await FavoritesRepository().toggleFavorite(_item(l));
+    await _loadFavorites();
+    if (!mounted) return;
+    setState(() {
+      if (_stripBouquet == 'fav') _strip = _favorites;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 2),
+      content: Text(added ? '« ${l.name} » ajoutée aux favoris' : '« ${l.name} » retirée des favoris'),
+    ));
+  }
+
+  // ---- Touches ---------------------------------------------------------------
+
+  int _rowSize(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width - _sideWidth(context) - 72;
+    return (w / 146).floor().clamp(3, 12);
+  }
+
+  double _sideWidth(BuildContext context) => (MediaQuery.sizeOf(context).width * 0.22).clamp(230.0, 340.0);
+
+  static const _ok = {
+    LogicalKeyboardKey.select,
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.gameButtonA,
+  };
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    return _handle(e.logicalKey) ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  bool _handle(LogicalKeyboardKey k) {
+    final back = k == LogicalKeyboardKey.goBack || k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.backspace;
+    final menu = k == LogicalKeyboardKey.contextMenu;
+    _touch();
+    switch (_panel) {
+      case _Panel.none:
+        if (_ok.contains(k) || k == LogicalKeyboardKey.arrowLeft || menu) {
+          _openBouquets();
+        } else if (k == LogicalKeyboardKey.arrowRight) {
+          _openStrip(_playingBouquet ?? 'fav');
+        } else if (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.channelUp) {
+          _zap(1);
+        } else if (k == LogicalKeyboardKey.arrowDown || k == LogicalKeyboardKey.channelDown) {
+          _zap(-1);
+        } else if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space) {
+          _player.playOrPause();
+        } else if (back) {
+          return false; // laisse « Retour » fermer l'écran
+        } else {
+          return false;
+        }
+      case _Panel.bouquets:
+        final entries = _entries;
+        if (k == LogicalKeyboardKey.arrowUp) {
+          setState(() => _side = (_side - 1).clamp(0, entries.length - 1));
+          _scrollSide();
+        } else if (k == LogicalKeyboardKey.arrowDown) {
+          setState(() => _side = (_side + 1).clamp(0, entries.length - 1));
+          _scrollSide();
+        } else if (_ok.contains(k) || k == LogicalKeyboardKey.arrowRight) {
+          final e = entries[_side];
+          if (e.id == 'more') {
+            setState(() => _showAll = !_showAll);
+            _scrollSide();
+          } else {
+            _openStrip(e.id);
+          }
+        } else if (menu) {
+          _togglePin(entries[_side].id);
+        } else if (back || k == LogicalKeyboardKey.arrowLeft) {
+          setState(() => _panel = _Panel.none);
+        } else {
+          return false;
+        }
+      case _Panel.channels:
+        final n = _strip.length;
+        final row = _rowSize(context);
+        if (k == LogicalKeyboardKey.arrowRight) {
+          if (n > 0) setState(() => _stripIndex = (_stripIndex + 1).clamp(0, n - 1));
+        } else if (k == LogicalKeyboardKey.arrowLeft) {
+          if (_stripIndex % row == 0) {
+            setState(() => _panel = _Panel.bouquets);
+          } else {
+            setState(() => _stripIndex--);
+          }
+        } else if (k == LogicalKeyboardKey.arrowDown) {
+          if (n > 0 && _stripIndex + row < n) {
+            setState(() => _stripIndex += row);
+          } else if (n > 0 && (_stripIndex ~/ row) < ((n - 1) ~/ row)) {
+            setState(() => _stripIndex = n - 1);
+          }
+        } else if (k == LogicalKeyboardKey.arrowUp) {
+          if (_stripIndex >= row) {
+            setState(() => _stripIndex -= row);
+          } else {
+            setState(() => _panel = _Panel.bouquets);
+          }
+        } else if (_ok.contains(k)) {
+          if (n > 0) {
+            _play(_strip[_stripIndex], bouquet: _stripBouquet ?? 'fav', list: _strip);
+            setState(() => _panel = _Panel.none);
+          }
+        } else if (menu) {
+          if (n > 0) _toggleFavorite(_strip[_stripIndex]);
+        } else if (back) {
+          setState(() => _panel = _Panel.bouquets);
+        } else {
+          return false;
+        }
+    }
+    return true;
+  }
+
+  /// Télécommande du téléphone.
+  void _onRemote(String cmd) {
+    const map = {
+      'up': LogicalKeyboardKey.arrowUp,
+      'down': LogicalKeyboardKey.arrowDown,
+      'left': LogicalKeyboardKey.arrowLeft,
+      'right': LogicalKeyboardKey.arrowRight,
+      'ok': LogicalKeyboardKey.select,
+      'menu': LogicalKeyboardKey.contextMenu,
+    };
+    final key = map[cmd];
+    if (key != null) {
+      _handle(key);
+      return;
+    }
+    switch (cmd) {
+      case 'back':
+        if (_panel == _Panel.none) {
+          Navigator.of(context).maybePop();
+        } else {
+          _handle(LogicalKeyboardKey.goBack);
+        }
+      case 'ch+':
+      case 'next':
+        _zap(1);
+      case 'ch-':
+      case 'previous':
+        _zap(-1);
+      case 'playpause':
+        _player.playOrPause();
+      case 'vol+':
+        _player.setVolume((_player.state.volume + 10).clamp(0.0, 100.0));
+      case 'vol-':
+        _player.setVolume((_player.state.volume - 10).clamp(0.0, 100.0));
+      case 'mute':
+        _player.setVolume(_player.state.volume > 0 ? 0 : 100);
+    }
+    if (cmd.startsWith('vol') || cmd == 'mute') _flashBanner();
+  }
+
+  /// Favori lancé depuis le téléphone.
+  Future<void> playFromRemote(String streamId) async {
+    final l = await AppState.xtreamCodeRepository?.findLiveStreamById(streamId);
+    if (l == null) return;
+    await _loadFavorites();
+    await _play(l, bouquet: 'fav', list: _favorites);
+  }
+
+  // ---- Affichage -------------------------------------------------------------
+
+  Widget _glass({required Widget child, double radius = 20}) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.38),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget _logo(String url, double size) {
+    if (url.isEmpty) return Icon(Icons.live_tv, color: Colors.white54, size: size * 0.6);
+    return CachedNetworkImage(
+      imageUrl: url,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      errorWidget: (_, __, ___) => Icon(Icons.live_tv, color: Colors.white54, size: size * 0.6),
+    );
+  }
+
+  static const _jours = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+  static const _mois = [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+  ];
+
+  String get _time => '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+  String get _date => '${_jours[_now.weekday - 1]} ${_now.day} ${_mois[_now.month - 1]}';
+
+  Widget _buildSide(BuildContext context, Size size) {
+    final entries = _entries;
+    final w = _sideWidth(context);
+    return Positioned(
+      left: 24,
+      top: size.height * 0.15,
+      width: w,
+      height: size.height * 0.70,
+      child: _glass(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Date et heure (haut de la barre).
+            SizedBox(
+              height: size.height * 0.10,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_time, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w700)),
+                    Text(_date, style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: Colors.white.withValues(alpha: 0.12)),
+            Expanded(
+              child: ListView.builder(
+                controller: _sideScroll,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                itemExtent: 52,
+                itemCount: entries.length,
+                itemBuilder: (_, i) {
+                  final e = entries[i];
+                  final sel = _panel == _Panel.bouquets && i == _side;
+                  final playing = e.id == _playingBouquet;
+                  return GestureDetector(
+                    onTap: () {
+                      setState(() => _side = i);
+                      _handle(LogicalKeyboardKey.select);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: sel ? Colors.white : (e.id == _stripBouquet ? Colors.white12 : Colors.transparent),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          if (e.pinned)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: Icon(Icons.push_pin, size: 15, color: sel ? Colors.black54 : Colors.amber),
+                            ),
+                          Expanded(
+                            child: Text(
+                              e.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: sel ? Colors.black : (e.id == 'more' ? Colors.white60 : Colors.white),
+                                fontSize: 15,
+                                fontWeight: sel || playing ? FontWeight.w700 : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (playing) Icon(Icons.graphic_eq, size: 16, color: sel ? Colors.black54 : Colors.redAccent),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Text(
+                'Menu : épingler le bouquet en haut',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStrip(BuildContext context, Size size) {
+    final left = 24 + _sideWidth(context) + 16;
+    final row = _rowSize(context);
+    final n = _strip.length;
+    final rowIndex = n == 0 ? 0 : _stripIndex ~/ row;
+    final rows = n == 0 ? 0 : (n - 1) ~/ row + 1;
+    final start = rowIndex * row;
+    final items = _strip.skip(start).take(row).toList();
+    return Positioned(
+      left: left,
+      right: 24,
+      bottom: 28,
+      height: 214,
+      child: _glass(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _bouquetName(_stripBouquet),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  if (rows > 1)
+                    Text('Ligne ${rowIndex + 1} / $rows  ·  ▼ suite', style: const TextStyle(color: Colors.white60)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: _loadingStrip
+                    ? const Center(child: CircularProgressIndicator())
+                    : n == 0
+                        ? const Center(
+                            child: Text(
+                              'Aucune chaîne ici.\nMenu sur une chaîne : l\'ajouter aux favoris.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white60),
+                            ),
+                          )
+                        : Row(
+                            children: [
+                              for (var j = 0; j < items.length; j++)
+                                _channelTile(items[j], start + j, start + j == _stripIndex),
+                            ],
+                          ),
+              ),
+              Text(
+                'OK : regarder  ·  Menu : favori  ·  Retour : bouquets',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _channelTile(LiveStream l, int index, bool sel) {
+    final playing = l.streamId == _playing?.streamId;
+    final fav = _favorites.any((f) => f.streamId == l.streamId);
+    return GestureDetector(
+      onTap: () {
+        setState(() => _stripIndex = index);
+        _handle(LogicalKeyboardKey.select);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 134,
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: sel ? Colors.white.withValues(alpha: 0.92) : Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: playing ? Colors.redAccent : Colors.transparent, width: 2),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Text('${index + 1}', style: TextStyle(color: sel ? Colors.black54 : Colors.white54, fontSize: 12)),
+                const Spacer(),
+                if (fav) Icon(Icons.star, size: 14, color: sel ? Colors.orange : Colors.amber),
+              ],
+            ),
+            Expanded(child: Center(child: _logo(l.streamIcon, 64))),
+            const SizedBox(height: 4),
+            Text(
+              l.name,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: sel ? Colors.black : Colors.white,
+                fontSize: 12,
+                fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBanner(Size size) {
+    final l = _playing;
+    if (l == null) return const SizedBox.shrink();
+    final i = _playingList.indexWhere((x) => x.streamId == l.streamId);
+    final vol = _player.state.volume;
+    return Positioned(
+      left: 32,
+      bottom: 32,
+      child: AnimatedOpacity(
+        opacity: _banner && _panel == _Panel.none ? 1 : 0,
+        duration: const Duration(milliseconds: 250),
+        child: _glass(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 22, 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(width: 64, height: 64, child: _logo(l.streamIcon, 64)),
+                const SizedBox(width: 16),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${i >= 0 ? '${i + 1}  ' : ''}${l.name}',
+                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_bouquetName(_playingBouquet)}  ·  $_time${vol < 100 ? '  ·  ${vol <= 0 ? '🔇' : '🔊 ${vol.round()} %'}' : ''}',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'OK : bouquets  ·  ▲ ▼ : chaîne suivante',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return PopScope(
+      // Retour ferme d'abord les panneaux, puis l'écran.
+      canPop: _panel == _Panel.none,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handle(LogicalKeyboardKey.goBack);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Focus(
+          focusNode: _focus,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: GestureDetector(
+            // Téléphone / PC : toucher l'image ouvre les bouquets.
+            onTap: () => _panel == _Panel.none ? _openBouquets() : setState(() => _panel = _Panel.none),
+            child: Stack(
+              children: [
+                Positioned.fill(child: Video(controller: _video, controls: NoVideoControls)),
+                if (_playing == null && _panel == _Panel.none)
+                  const Center(child: CircularProgressIndicator()),
+                _buildBanner(size),
+                if (_panel != _Panel.none) _buildSide(context, size),
+                if (_panel == _Panel.channels) _buildStrip(context, size),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
