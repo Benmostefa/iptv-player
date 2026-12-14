@@ -140,6 +140,9 @@ class LiveGrouping {
     if (has(['islam', 'coran', 'quran', 'relig', 'church', 'chretien'])) return ('religion', 'Religion', Icons.mosque);
     if (has(['ppv', 'event', 'evenement'])) return ('events', 'Événements', Icons.event);
     if (has(['vod', '247'])) return ('vod', '24/7', Icons.video_library);
+    if (has(['divert', 'entertain', 'variet', 'comed', 'humour', 'lifestyle', 'cuisine', 'mbc', 'rotana'])) {
+      return ('fun', 'Divertissement', Icons.theater_comedy);
+    }
     return ('general', 'Généralistes', Icons.live_tv);
   }
 

@@ -32,8 +32,8 @@ class _Entry {
   final String name;
   final bool pinned;
   final IconData? icon;
-  final String flag;
-  const _Entry(this.id, this.name, {this.pinned = false, this.icon, this.flag = ''});
+  final String? country;
+  const _Entry(this.id, this.name, {this.pinned = false, this.icon, this.country});
 }
 
 /// TV en direct façon télé : la dernière chaîne démarre en plein écran ;
@@ -52,6 +52,10 @@ class LiveTvScreen extends StatefulWidget {
 
   static int _open = 0;
   static bool get isOpen => _open > 0;
+
+  /// Plein écran dans la page TV : la barre du haut de l'appli se cache
+  /// (même lecteur, donc pas de deuxième connexion chez le fournisseur).
+  static final ValueNotifier<bool> immersive = ValueNotifier(false);
 
   /// Favori « chaîne » lancé depuis le téléphone pendant que cet écran est ouvert.
   static Future<void> Function(String streamId)? remotePlay;
@@ -91,6 +95,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Set<String> _hiddenCountries = {};
   List<String> _countries = const [];
   int _flagIndex = 0;
+  String? _themeFilter;
+  int _themeIndex = 0;
+
+  /// Thèmes des bouquets visibles (pour la ligne de sélection).
+  List<(String, String, IconData)> get _themes {
+    final seen = <String>{};
+    final out = <(String, String, IconData)>[];
+    for (final b in _bouquets) {
+      if (_hiddenCountries.contains(b.country)) continue;
+      final t = LiveGrouping.themeOf(b.name);
+      if (seen.add(t.$1)) out.add(t);
+    }
+    return out;
+  }
 
   /// Versions (qualités) de chaque chaîne, par id de la chaîne représentante.
   final Map<String, List<LiveVariant>> _variants = {};
@@ -174,6 +192,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _focus.requestFocus();
     } else if (!widget.active && old.active) {
       _player.stop();
+      if (_fullscreen) _toggleFullscreen();
       if (mounted) setState(() => _panel = _Panel.none);
     }
   }
@@ -194,6 +213,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     _panelTimer?.cancel();
     _mouseTimer?.cancel();
     if (_fullscreen) defaultExitNativeFullscreen();
+    if (widget.embedded) LiveTvScreen.immersive.value = false;
     _player.dispose();
     _focus.dispose();
     _sideScroll.dispose();
@@ -243,7 +263,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       final cats = await repo.getLiveCategories().timeout(const Duration(seconds: 20)) ?? const <Category>[];
       _bouquets = LiveGrouping.bouquets(cats);
       final seen = <String>{};
-      _countries = [for (final b in _bouquets) if (seen.add(b.country)) b.country];
+      // Ordre : arabe, Algérie, puis les pays les plus fournis.
+      final counts = <String, int>{};
+      for (final b in _bouquets) {
+        counts[b.country] = (counts[b.country] ?? 0) + 1;
+      }
+      int rank(String c) => c == 'AR' ? 0 : (c == 'DZ' ? 1 : 2);
+      _countries = [for (final b in _bouquets) if (seen.add(b.country)) b.country]
+        ..sort((a, b) {
+          final r = rank(a).compareTo(rank(b));
+          if (r != 0) return r;
+          if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
+          return (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+        });
+      final order = {for (var i = 0; i < _countries.length; i++) _countries[i]: i};
+      final indexed = [for (var i = 0; i < _bouquets.length; i++) (i, _bouquets[i])]
+        ..sort((x, y) {
+          final c = (order[x.$2.country] ?? 99).compareTo(order[y.$2.country] ?? 99);
+          return c != 0 ? c : x.$1.compareTo(y.$1);
+        });
+      _bouquets = [for (final e in indexed) e.$2];
       if (!mounted) return;
       // Les bouquets s'affichent tout de suite ; la dernière chaîne se
       // charge derrière pendant qu'on navigue.
@@ -365,6 +404,27 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   List<LiveVariant> _variantsOf(LiveStream l) => _variants[_repOf[l.streamId] ?? l.streamId] ?? const [];
 
+  /// Tout cocher / tout décocher.
+  Future<void> _toggleAllCountries() async {
+    setState(() {
+      if (_hiddenCountries.isEmpty) {
+        _hiddenCountries = _countries.toSet();
+      } else {
+        _hiddenCountries.clear();
+      }
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(LiveTvScreen._kHiddenCountries, _hiddenCountries.toList());
+  }
+
+  void _selectTheme(int i) {
+    final t = _themes;
+    setState(() {
+      _themeIndex = i;
+      _themeFilter = i == 0 || i > t.length ? null : t[i - 1].$1;
+    });
+  }
+
   Future<void> _toggleCountry(String code) async {
     setState(() {
       if (!_hiddenCountries.remove(code)) _hiddenCountries.add(code);
@@ -415,22 +475,28 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   List<_Entry> get _entries {
-    final visible = _bouquets.where((b) => !_hiddenCountries.contains(b.country)).toList();
+    final visible = _bouquets
+        .where((b) => !_hiddenCountries.contains(b.country))
+        .where((b) => _themeFilter == null || LiveGrouping.themeOf(b.name).$1 == _themeFilter)
+        .toList();
+    final showRest = _showAll || _themeFilter != null;
     final pinned = visible.where((b) => _pinned.contains(b.id)).toList();
     final rest = visible.where((b) => !_pinned.contains(b.id)).toList();
     _Entry entry(LiveBouquet b, {bool pinned = false}) =>
-        _Entry(b.id, b.name, pinned: pinned, icon: b.icon, flag: LiveGrouping.flagOf(b.country).$1);
+        _Entry(b.id, b.name, pinned: pinned, icon: b.icon, country: b.country);
     return [
       if (_countries.length > 1) const _Entry('flags', 'Pays'),
+      if (_themes.length > 1) const _Entry('themes', 'Thèmes'),
       const _Entry('fav', 'Chaînes favorites', icon: Icons.star_rounded),
       // Favoris par thème (Sport, Cinéma, Info…).
       for (final t in _favThemes) _Entry('fav:${t.$1}', '   ${t.$2} (${t.$4})', icon: t.$3),
       const _Entry('guide', 'Guide des programmes', icon: Icons.calendar_month),
       const _Entry('sport', 'Matchs du jour', icon: Icons.emoji_events),
       for (final b in pinned) entry(b, pinned: true),
-      _Entry('more', _showAll ? 'Masquer les autres bouquets' : 'Tous les bouquets (${rest.length})',
-          icon: _showAll ? Icons.remove : Icons.add),
-      if (_showAll)
+      if (_themeFilter == null)
+        _Entry('more', _showAll ? 'Masquer les autres bouquets' : 'Tous les bouquets (${rest.length})',
+            icon: _showAll ? Icons.remove : Icons.add),
+      if (showRest)
         for (final b in rest) entry(b),
     ];
   }
@@ -697,22 +763,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _toggleFullscreen() async {
-    if (widget.embedded) {
-      // Ouvre la TV en plein écran, puis reprend ici en revenant.
-      await _player.stop();
-      if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LiveTvScreen(startFullscreen: true)));
-      if (mounted) {
-        _focus.requestFocus();
-        _resume();
+    // Même lecteur : on cache la barre du haut et on passe la fenêtre en
+    // plein écran (un deuxième lecteur comptait comme un 2e écran).
+    if (widget.embedded) LiveTvScreen.immersive.value = !_fullscreen;
+    if (_desktop) {
+      if (_fullscreen) {
+        await defaultExitNativeFullscreen();
+      } else {
+        await defaultEnterNativeFullscreen();
       }
-      return;
-    }
-    if (!_desktop) return;
-    if (_fullscreen) {
-      await defaultExitNativeFullscreen();
-    } else {
-      await defaultEnterNativeFullscreen();
     }
     if (mounted) setState(() => _fullscreen = !_fullscreen);
   }
@@ -800,11 +859,21 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         } else if (entries[_side].id == 'flags' &&
             (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
           setState(() => _flagIndex =
-              (_flagIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, _countries.length - 1));
+              (_flagIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, _countries.length));
+        } else if (entries[_side].id == 'themes' &&
+            (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight)) {
+          setState(() => _themeIndex =
+              (_themeIndex + (k == LogicalKeyboardKey.arrowRight ? 1 : -1)).clamp(0, _themes.length));
         } else if (_ok.contains(k) || k == LogicalKeyboardKey.arrowRight) {
           final e = entries[_side];
           if (e.id == 'flags') {
-            if (_countries.isNotEmpty) _toggleCountry(_countries[_flagIndex.clamp(0, _countries.length - 1)]);
+            if (_flagIndex == 0) {
+              _toggleAllCountries();
+            } else {
+              _toggleCountry(_countries[(_flagIndex - 1).clamp(0, _countries.length - 1)]);
+            }
+          } else if (e.id == 'themes') {
+            _selectTheme(_themeIndex);
           } else if (e.id == 'guide') {
             _openGuide();
           } else if (e.id == 'more') {
@@ -1067,6 +1136,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                   final e = entries[i];
                   final sel = _panel == _Panel.bouquets && i == _side;
                   if (e.id == 'flags') return _flagsRow(sel);
+                  if (e.id == 'themes') return _themesRow(sel);
                   final playing = e.id == _playingBouquet;
                   return MouseRegion(
                     cursor: SystemMouseCursors.click,
@@ -1103,10 +1173,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                 color: sel ? Colors.black87 : (e.id == 'fav' ? Colors.amber : Colors.white70),
                               ),
                             ),
-                          if (e.flag.isNotEmpty && _countries.length > 1)
+                          if (e.country != null && _countries.length > 1)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: Text(e.flag, style: const TextStyle(fontSize: 15)),
+                              child: _flag(e.country!, 20),
                             ),
                           Expanded(
                             child: Text(
@@ -1143,45 +1213,131 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
-  /// Drapeaux : touche un drapeau pour cacher / montrer les bouquets du pays.
+  /// Drapeau d'un pays (image), ou un symbole pour arabe / autres.
+  Widget _flag(String code, double h) {
+    if (code == 'AR') {
+      return Container(
+        width: h * 1.4,
+        height: h,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: const Color(0xFF007A3D), borderRadius: BorderRadius.circular(3)),
+        child: Text('ع', style: TextStyle(color: Colors.white, fontSize: h * 0.7, fontWeight: FontWeight.bold, height: 1)),
+      );
+    }
+    final iso = code == 'UK' ? 'gb' : code.toLowerCase();
+    if (code.length != 2 || code == 'AF') {
+      return SizedBox(width: h * 1.4, height: h, child: Icon(Icons.public, size: h, color: Colors.white70));
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: CachedNetworkImage(
+        imageUrl: 'https://flagcdn.com/w80/$iso.png',
+        width: h * 1.4,
+        height: h,
+        fit: BoxFit.cover,
+        errorWidget: (_, __, ___) => SizedBox(
+          width: h * 1.4,
+          height: h,
+          child: Center(child: Text(code, style: TextStyle(color: Colors.white70, fontSize: h * 0.55))),
+        ),
+      ),
+    );
+  }
+
+  Widget _chip({required bool focused, required bool on, required Widget child, required VoidCallback onTap, String? tip}) {
+    final w = GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: focused ? Colors.white : Colors.white.withValues(alpha: on ? 0.14 : 0.03),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: on ? Colors.white38 : Colors.transparent),
+        ),
+        child: Opacity(opacity: on || focused ? 1 : 0.35, child: child),
+      ),
+    );
+    return tip == null ? w : Tooltip(message: tip, child: w);
+  }
+
+  /// Drapeaux : « Tout », puis arabe, Algérie et les autres pays.
   Widget _flagsRow(bool sel) {
+    final allOn = _hiddenCountries.isEmpty;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: sel ? Colors.white12 : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-      ),
+      decoration: BoxDecoration(color: sel ? Colors.white12 : Colors.transparent, borderRadius: BorderRadius.circular(12)),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        itemCount: _countries.length,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        itemCount: _countries.length + 1,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (_, j) {
-          final code = _countries[j];
-          final (flag, label) = LiveGrouping.flagOf(code);
-          final on = !_hiddenCountries.contains(code);
           final focused = sel && j == _flagIndex;
-          return Tooltip(
-            message: '$label${on ? '' : ' (caché)'}',
-            child: GestureDetector(
+          if (j == 0) {
+            return _chip(
+              focused: focused,
+              on: true,
+              tip: allOn ? 'Tout décocher' : 'Tout cocher',
               onTap: () {
-                setState(() => _flagIndex = j);
-                _toggleCountry(code);
+                setState(() => _flagIndex = 0);
+                _toggleAllCountries();
               },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                width: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: focused ? Colors.white : Colors.white.withValues(alpha: on ? 0.12 : 0.03),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: on ? Colors.white38 : Colors.transparent),
-                ),
-                child: Opacity(
-                  opacity: on ? 1 : 0.3,
-                  child: Text(flag, style: const TextStyle(fontSize: 20)),
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(allOn ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 16, color: focused ? Colors.black : Colors.white),
+                  const SizedBox(width: 4),
+                  Text('Tout', style: TextStyle(color: focused ? Colors.black : Colors.white, fontSize: 12)),
+                ],
               ),
+            );
+          }
+          final code = _countries[j - 1];
+          final on = !_hiddenCountries.contains(code);
+          return _chip(
+            focused: focused,
+            on: on,
+            tip: '${LiveGrouping.flagOf(code).$2}${on ? '' : ' (caché)'}',
+            onTap: () {
+              setState(() => _flagIndex = j);
+              _toggleCountry(code);
+            },
+            child: _flag(code, 18),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Ligne de thèmes sous les drapeaux : Tous, Information, Sport…
+  Widget _themesRow(bool sel) {
+    final themes = _themes;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: sel ? Colors.white12 : Colors.transparent, borderRadius: BorderRadius.circular(12)),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        itemCount: themes.length + 1,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (_, j) {
+          final focused = sel && j == _themeIndex;
+          final active = j == 0 ? _themeFilter == null : themes[j - 1].$1 == _themeFilter;
+          final color = focused ? Colors.black : (active ? Colors.amber : Colors.white);
+          return _chip(
+            focused: focused,
+            on: active || _themeFilter == null,
+            onTap: () => _selectTheme(j),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(j == 0 ? Icons.apps : themes[j - 1].$3, size: 15, color: color),
+                const SizedBox(width: 4),
+                Text(j == 0 ? 'Tous' : themes[j - 1].$2, style: TextStyle(color: color, fontSize: 12)),
+              ],
             ),
           );
         },

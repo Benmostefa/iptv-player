@@ -168,9 +168,12 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     // Grand écran : barre en haut (Films, Séries, TV, Favoris ... profil),
     // plus de barre latérale.
     return Scaffold(
-      body: Column(
+      // TV en plein écran : la barre du haut se cache.
+      body: ValueListenableBuilder<bool>(
+        valueListenable: LiveTvScreen.immersive,
+        builder: (context, immersive, _) => Column(
         children: [
-          TopNavBar(
+          if (!immersive) TopNavBar(
             currentIndex: controller.currentIndex,
             onSelect: (i) {
               // Télé : « TV » ouvre la TV en direct en plein écran.
@@ -207,6 +210,7 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
           ),
           Expanded(child: _buildPageView(controller)),
         ],
+      ),
       ),
     );
   }
