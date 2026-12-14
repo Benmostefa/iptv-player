@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
@@ -172,8 +173,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
           TopNavBar(
             currentIndex: controller.currentIndex,
             onSelect: (i) {
-              // Télé : « TV » ouvre la TV en direct plein écran.
-              if (i == 1 && TvMode.isTv) {
+              // Télé et PC : « TV » ouvre la TV en direct (bouquets, chaînes).
+              if (i == 1 && (TvMode.isTv || Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen()));
                 return;
               }

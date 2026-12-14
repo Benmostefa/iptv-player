@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:ui';
 
 import 'package:another_iptv_player/models/category.dart';
@@ -11,6 +12,7 @@ import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -87,6 +89,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   bool _banner = false;
   DateTime _now = DateTime.now();
 
+  // PC : barre du haut (retour, plein écran) visible quand la souris bouge.
+  static final bool _desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  bool _mouseBar = false;
+  bool _fullscreen = false;
+  Timer? _mouseTimer;
+
   @override
   void initState() {
     super.initState();
@@ -108,6 +116,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     _clock?.cancel();
     _bannerTimer?.cancel();
     _panelTimer?.cancel();
+    _mouseTimer?.cancel();
+    if (_fullscreen) defaultExitNativeFullscreen();
     _player.dispose();
     _focus.dispose();
     _sideScroll.dispose();
@@ -302,6 +312,25 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     ));
   }
 
+  Future<void> _toggleFullscreen() async {
+    if (!_desktop) return;
+    if (_fullscreen) {
+      await defaultExitNativeFullscreen();
+    } else {
+      await defaultEnterNativeFullscreen();
+    }
+    if (mounted) setState(() => _fullscreen = !_fullscreen);
+  }
+
+  void _onMouseMove() {
+    if (!_desktop) return;
+    _mouseTimer?.cancel();
+    if (!_mouseBar) setState(() => _mouseBar = true);
+    _mouseTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _mouseBar = false);
+    });
+  }
+
   // ---- Touches ---------------------------------------------------------------
 
   int _rowSize(BuildContext context) {
@@ -339,6 +368,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           _zap(-1);
         } else if (k == LogicalKeyboardKey.mediaPlayPause || k == LogicalKeyboardKey.space) {
           _player.playOrPause();
+        } else if (k == LogicalKeyboardKey.keyF) {
+          _toggleFullscreen();
+        } else if (k == LogicalKeyboardKey.escape && _fullscreen) {
+          _toggleFullscreen();
+        } else if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.backspace) {
+          Navigator.of(context).maybePop();
         } else if (back) {
           return false; // laisse « Retour » fermer l'écran
         } else {
@@ -531,11 +566,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                   final e = entries[i];
                   final sel = _panel == _Panel.bouquets && i == _side;
                   final playing = e.id == _playingBouquet;
-                  return GestureDetector(
-                    onTap: () {
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    onEnter: (_) {
+                      if (_panel != _Panel.bouquets) return;
                       setState(() => _side = i);
+                      _touch();
+                    },
+                    child: GestureDetector(
+                    onTap: () {
+                      setState(() {
+                        _side = i;
+                        _panel = _Panel.bouquets;
+                      });
                       _handle(LogicalKeyboardKey.select);
                     },
+                    onSecondaryTap: () => _togglePin(e.id),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 120),
                       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -567,6 +613,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                         ],
                       ),
                     ),
+                    ),
                   );
                 },
               ),
@@ -574,7 +621,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
               child: Text(
-                'Menu : épingler le bouquet en haut',
+                _desktop ? 'Clic droit : épingler le bouquet en haut' : 'Menu : épingler le bouquet en haut',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
               ),
             ),
@@ -597,6 +644,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       right: 24,
       bottom: 28,
       height: 214,
+      // PC : la molette passe d'une ligne de chaînes à l'autre.
+      child: Listener(
+        onPointerSignal: (ev) {
+          if (ev is PointerScrollEvent) {
+            _handle(ev.scrollDelta.dy > 0 ? LogicalKeyboardKey.arrowDown : LogicalKeyboardKey.arrowUp);
+            if (_panel != _Panel.channels) setState(() => _panel = _Panel.channels);
+          }
+        },
       child: _glass(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
@@ -613,8 +668,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                       style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
                     ),
                   ),
-                  if (rows > 1)
-                    Text('Ligne ${rowIndex + 1} / $rows  ·  ▼ suite', style: const TextStyle(color: Colors.white60)),
+                  if (rows > 1) ...[
+                    Text('Ligne ${rowIndex + 1} / $rows', style: const TextStyle(color: Colors.white60)),
+                    if (_desktop) ...[
+                      IconButton(
+                        tooltip: 'Ligne précédente',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: rowIndex > 0 ? () => setState(() => _stripIndex -= row) : null,
+                        icon: const Icon(Icons.keyboard_arrow_up, color: Colors.white),
+                      ),
+                      IconButton(
+                        tooltip: 'Ligne suivante',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: rowIndex < rows - 1
+                            ? () => setState(() => _stripIndex = (_stripIndex + row).clamp(0, n - 1))
+                            : null,
+                        icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+                      ),
+                    ] else
+                      const Text('  ·  ▼ suite', style: TextStyle(color: Colors.white60)),
+                  ],
                 ],
               ),
               const SizedBox(height: 10),
@@ -637,8 +710,62 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                           ),
               ),
               Text(
-                'OK : regarder  ·  Menu : favori  ·  Retour : bouquets',
+                _desktop
+                    ? 'Clic : regarder  ·  clic droit : favori  ·  molette : autres chaînes'
+                    : 'OK : regarder  ·  Menu : favori  ·  Retour : bouquets',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+
+  /// PC : retour, nom de la chaîne, bouquets, plein écran.
+  Widget _buildMouseBar() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      child: AnimatedOpacity(
+        opacity: _mouseBar || _playing == null ? 1 : 0,
+        duration: const Duration(milliseconds: 200),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.black87, Colors.transparent],
+            ),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Retour (Échap)',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _playing?.name ?? 'TV en direct',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _panel == _Panel.none ? _openBouquets() : setState(() => _panel = _Panel.none),
+                icon: const Icon(Icons.view_list, color: Colors.white),
+                label: const Text('Bouquets', style: TextStyle(color: Colors.white)),
+              ),
+              IconButton(
+                tooltip: 'Plein écran (F)',
+                onPressed: _toggleFullscreen,
+                icon: Icon(_fullscreen ? Icons.fullscreen_exit : Icons.fullscreen, color: Colors.white),
               ),
             ],
           ),
@@ -650,11 +777,21 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Widget _channelTile(LiveStream l, int index, bool sel) {
     final playing = l.streamId == _playing?.streamId;
     final fav = _favorites.any((f) => f.streamId == l.streamId);
-    return GestureDetector(
-      onTap: () {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
         setState(() => _stripIndex = index);
+        _touch();
+      },
+      child: GestureDetector(
+      onTap: () {
+        setState(() {
+          _stripIndex = index;
+          _panel = _Panel.channels;
+        });
         _handle(LogicalKeyboardKey.select);
       },
+      onSecondaryTap: () => _toggleFavorite(l),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         width: 134,
@@ -689,6 +826,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -755,9 +893,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           focusNode: _focus,
           autofocus: true,
           onKeyEvent: _onKey,
-          child: GestureDetector(
-            // Téléphone / PC : toucher l'image ouvre les bouquets.
+          child: MouseRegion(
+            onHover: (_) => _onMouseMove(),
+            child: GestureDetector(
+            // Téléphone / PC : toucher l'image ouvre les bouquets,
+            // double-clic = plein écran.
             onTap: () => _panel == _Panel.none ? _openBouquets() : setState(() => _panel = _Panel.none),
+            onDoubleTap: _desktop ? _toggleFullscreen : null,
             child: Stack(
               children: [
                 Positioned.fill(child: Video(controller: _video, controls: NoVideoControls)),
@@ -766,8 +908,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 _buildBanner(size),
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
+                if (_desktop) _buildMouseBar(),
               ],
             ),
+          ),
           ),
         ),
       ),
