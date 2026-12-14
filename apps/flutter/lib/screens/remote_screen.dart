@@ -151,97 +151,326 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 
-  Widget _round(IconData icon, VoidCallback onTap, {double size = 56, String? tip}) {
+  static const _purple = Color(0xFF7B5CFF);
+  static const _panel = Color(0xFF1E222B);
+  int _tab = 0;
+
+  Widget _btn(IconData icon, VoidCallback onTap, {String? tip, double size = 52, Color? color, Color iconColor = Colors.white}) {
     return Tooltip(
       message: tip ?? '',
       child: Material(
-        color: const Color(0xFF1F2530),
-        shape: const CircleBorder(),
+        color: color ?? _panel,
+        borderRadius: BorderRadius.circular(16),
         child: InkWell(
-          customBorder: const CircleBorder(),
+          borderRadius: BorderRadius.circular(16),
           onTap: onTap,
-          child: SizedBox(width: size, height: size, child: Icon(icon, color: Colors.white, size: size * 0.45)),
+          child: SizedBox(width: size, height: size, child: Icon(icon, color: iconColor, size: size * 0.46)),
         ),
       ),
     );
   }
 
+  /// Bloc vertical « + / VOL / − » ou « ˄ / CH / ˅ ».
+  Widget _rocker(String label, IconData up, IconData down, VoidCallback onUp, VoidCallback onDown, double h) {
+    return Container(
+      width: 64,
+      height: h,
+      decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(32)),
+      child: Column(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+              onTap: onUp,
+              child: Center(child: Icon(up, color: _purple, size: 30)),
+            ),
+          ),
+          Text(label, style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+          Expanded(
+            child: InkWell(
+              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
+              onTap: onDown,
+              child: Center(child: Icon(down, color: _purple, size: 30)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Croix violette avec OK au centre.
+  Widget _cross(double size) {
+    final arm = size * 0.36;
+    Widget arrow(IconData icon, String k, Alignment a) => Align(
+          alignment: a,
+          child: SizedBox(
+            width: arm,
+            height: arm,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => RemoteControlClient.key(k),
+              child: Icon(icon, color: Colors.white, size: arm * 0.5),
+            ),
+          ),
+        );
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        children: [
+          Center(
+            child: Container(
+              width: arm,
+              height: size,
+              decoration: BoxDecoration(color: _purple, borderRadius: BorderRadius.circular(arm / 2)),
+            ),
+          ),
+          Center(
+            child: Container(
+              width: size,
+              height: arm,
+              decoration: BoxDecoration(color: _purple, borderRadius: BorderRadius.circular(arm / 2)),
+            ),
+          ),
+          arrow(Icons.keyboard_arrow_up, 'up', Alignment.topCenter),
+          arrow(Icons.keyboard_arrow_down, 'down', Alignment.bottomCenter),
+          arrow(Icons.keyboard_arrow_left, 'left', Alignment.centerLeft),
+          arrow(Icons.keyboard_arrow_right, 'right', Alignment.centerRight),
+          Center(
+            child: Material(
+              color: const Color(0xFF6448E8),
+              shape: const CircleBorder(side: BorderSide(color: Colors.white54, width: 1.5)),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => RemoteControlClient.key('ok'),
+                child: SizedBox(
+                  width: arm * 1.05,
+                  height: arm * 1.05,
+                  child: const Center(
+                    child: Text('OK', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.white)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRemote() {
-    const k = RemoteControlClient.key;
-    const p = RemoteControlClient.player;
-    return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+    return Column(
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            _round(Icons.arrow_back, () => k('back'), tip: 'Retour'),
-            _round(Icons.home_outlined, () => k('home'), tip: 'Accueil'),
-            _round(Icons.more_horiz, () => k('menu'), tip: 'Menu'),
+        Expanded(
+          child: IndexedStack(
+            index: _tab,
+            children: [_remotePad(), _channels(), _keyboard()],
+          ),
+        ),
+        NavigationBar(
+          backgroundColor: const Color(0xFF15181F),
+          indicatorColor: _purple.withValues(alpha: 0.35),
+          selectedIndex: _tab,
+          onDestinationSelected: (i) {
+            setState(() => _tab = i);
+            if (i == 1) RemoteControlClient.requestFavorites();
+          },
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.settings_remote), label: 'Télécommande'),
+            NavigationDestination(icon: Icon(Icons.live_tv), label: 'Favoris'),
+            NavigationDestination(icon: Icon(Icons.keyboard), label: 'Clavier'),
           ],
         ),
-        const SizedBox(height: 24),
-        // Croix directionnelle avec OK au centre.
-        Center(
-          child: Container(
-            width: 260,
-            height: 260,
-            decoration: const BoxDecoration(color: Color(0xFF1A1F28), shape: BoxShape.circle),
-            child: Stack(
-              alignment: Alignment.center,
+      ],
+    );
+  }
+
+  Widget _remotePad() {
+    const k = RemoteControlClient.key;
+    const p = RemoteControlClient.player;
+    return LayoutBuilder(builder: (context, c) {
+      final cross = (c.maxWidth - 2 * 64 - 48).clamp(180.0, 280.0);
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+            decoration: BoxDecoration(color: const Color(0xFF1B5E20), borderRadius: BorderRadius.circular(24)),
+            child: Row(
               children: [
-                Positioned(top: 8, child: _pad(Icons.keyboard_arrow_up, () => k('up'))),
-                Positioned(bottom: 8, child: _pad(Icons.keyboard_arrow_down, () => k('down'))),
-                Positioned(left: 8, child: _pad(Icons.keyboard_arrow_left, () => k('left'))),
-                Positioned(right: 8, child: _pad(Icons.keyboard_arrow_right, () => k('right'))),
-                Material(
-                  color: Colors.white,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => k('ok'),
-                    child: const SizedBox(
-                      width: 96,
-                      height: 96,
-                      child: Center(
-                        child: Text('OK', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black)),
-                      ),
-                    ),
+                const Icon(Icons.check_circle, color: Colors.white, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Connecté à ${RemoteControlClient.connected.value?.name ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 24),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            _round(Icons.skip_previous, () => p('previous'), size: 48, tip: 'Précédent'),
-            _round(Icons.replay_10, () => p('rewind'), size: 52, tip: 'Reculer 10 s'),
-            _round(Icons.play_arrow, () => p('playpause'), size: 64, tip: 'Lecture / pause'),
-            _round(Icons.forward_30, () => p('forward'), size: 52, tip: 'Avancer 30 s'),
-            _round(Icons.skip_next, () => p('next'), size: 48, tip: 'Suivant'),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Center(
-          child: TextButton.icon(
-            onPressed: () => p('tracks'),
-            icon: const Icon(Icons.subtitles_outlined),
-            label: const Text('Langue et sous-titres'),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _btn(Icons.arrow_back, () => k('back'), tip: 'Retour', size: 60, color: _purple),
+              _btn(Icons.home_outlined, () => k('home'), tip: 'Accueil', size: 60, color: _purple),
+              _btn(Icons.more_horiz, () => k('menu'), tip: 'Menu', size: 60, color: _purple),
+            ],
           ),
+          const SizedBox(height: 22),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _rocker('VOL', Icons.add, Icons.remove, () => p('vol+'), () => p('vol-'), cross),
+              _cross(cross),
+              _rocker('CH', Icons.keyboard_arrow_up, Icons.keyboard_arrow_down, () => p('ch+'), () => p('ch-'), cross),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _btn(Icons.volume_off, () => p('mute'), tip: 'Couper le son'),
+              _btn(Icons.replay_10, () => p('rewind'), tip: 'Reculer 10 s'),
+              _btn(Icons.play_arrow, () => p('playpause'), tip: 'Lecture / pause', size: 64, color: _purple),
+              _btn(Icons.forward_30, () => p('forward'), tip: 'Avancer 30 s'),
+              _btn(Icons.subtitles_outlined, () => p('tracks'), tip: 'Langue et sous-titres'),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              TextButton.icon(
+                onPressed: () => p('previous'),
+                icon: const Icon(Icons.skip_previous, color: Colors.white70),
+                label: const Text('Précédent', style: TextStyle(color: Colors.white70)),
+              ),
+              TextButton.icon(
+                onPressed: () => p('next'),
+                icon: const Icon(Icons.skip_next, color: Colors.white70),
+                label: const Text('Suivant', style: TextStyle(color: Colors.white70)),
+              ),
+            ],
+          ),
+        ],
+      );
+    });
+  }
+
+  Widget _channels() {
+    return ValueListenableBuilder<List<RemoteFavorite>?>(
+      valueListenable: RemoteControlClient.favorites,
+      builder: (context, favs, _) {
+        if (favs == null) return const Center(child: CircularProgressIndicator());
+        if (favs.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Text(
+                'Aucun favori sur la télé.\nAjoute des chaînes en favori (cœur) pour les lancer d\'ici.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white60),
+              ),
+            ),
+          );
+        }
+        final live = favs.where((f) => f.type == 'liveStream').toList();
+        final other = favs.where((f) => f.type != 'liveStream').toList();
+        Widget tile(RemoteFavorite f) => Material(
+              color: _panel,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  RemoteControlClient.play(f);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('« ${f.name} » lancé sur la télé'), duration: const Duration(seconds: 2)),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: f.image.isEmpty
+                            ? const Icon(Icons.live_tv, color: Colors.white38, size: 36)
+                            : Image.network(
+                                f.image,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Icon(Icons.live_tv, color: Colors.white38, size: 36),
+                              ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        f.name,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+        SliverGrid grid(List<RemoteFavorite> list) => SliverGrid(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 130,
+                childAspectRatio: 0.95,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+              ),
+              delegate: SliverChildBuilderDelegate((_, i) => tile(list[i]), childCount: list.length),
+            );
+        Widget title(String t) => SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
+                child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+              ),
+            );
+        return RefreshIndicator(
+          onRefresh: () async => RemoteControlClient.requestFavorites(),
+          child: CustomScrollView(
+            slivers: [
+              if (live.isNotEmpty) ...[
+                title('Chaînes TV favorites'),
+                SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 12), sliver: grid(live)),
+              ],
+              if (other.isNotEmpty) ...[
+                title('Films et séries favoris'),
+                SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 12), sliver: grid(other)),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _keyboard() {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'Sélectionne le champ de recherche sur la télé, puis tape ici : le texte s\'écrit directement sur la télé.',
+          style: TextStyle(color: Colors.white60),
         ),
         const SizedBox(height: 16),
         TextField(
           controller: _text,
-          style: const TextStyle(color: Colors.white),
+          autofocus: false,
+          style: const TextStyle(color: Colors.white, fontSize: 18),
           decoration: InputDecoration(
-            hintText: 'Taper du texte (recherche sur la télé)',
+            hintText: 'Rechercher un film, une série, une chaîne…',
             hintStyle: const TextStyle(color: Colors.white38),
             filled: true,
-            fillColor: const Color(0xFF1F2530),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            fillColor: _panel,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
             suffixIcon: IconButton(
               icon: const Icon(Icons.clear, color: Colors.white54),
               onPressed: () {
@@ -254,24 +483,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
           onChanged: (v) => RemoteControlClient.text('set', v),
           onSubmitted: (_) => RemoteControlClient.text('submit'),
         ),
-        const SizedBox(height: 8),
-        const Text(
-          'Sélectionne d\'abord le champ de recherche sur la télé, puis tape ici.',
-          style: TextStyle(color: Colors.white38, fontSize: 12),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: _purple, minimumSize: const Size.fromHeight(52)),
+          onPressed: () => RemoteControlClient.text('submit'),
+          icon: const Icon(Icons.search),
+          label: const Text('Lancer la recherche'),
         ),
       ],
-    );
-  }
-
-  Widget _pad(IconData icon, VoidCallback onTap) {
-    return Material(
-      color: Colors.transparent,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(width: 72, height: 72, child: Icon(icon, color: Colors.white, size: 44)),
-      ),
     );
   }
 }

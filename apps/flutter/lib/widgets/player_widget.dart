@@ -1002,9 +1002,10 @@ class _PlayerWidgetState extends State<PlayerWidget>
         ],
       ),
     );
-    if (!TvMode.isTv) return body;
-    // Télé : lecteur piloté par la télécommande (OK, flèches, Menu).
+    // Télé : lecteur piloté par la télécommande (OK, flèches, Menu) ;
+    // partout : commandes envoyées par le téléphone.
     return TvPlayerKeys(
+      keys: TvMode.isTv,
       player: _player,
       isLive: contentItem.contentType == ContentType.liveStream,
       title: () => contentItem.name,

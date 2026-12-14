@@ -7,6 +7,10 @@ import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
 import 'package:another_iptv_player/widgets/tv_tap.dart';
+import 'package:another_iptv_player/widgets/tv_player_controls.dart';
+import 'package:another_iptv_player/repositories/favorites_repository.dart';
+import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
+import 'package:another_iptv_player/widgets/watch_history/favorites_section.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -136,7 +140,7 @@ class RemoteControlServer {
       (msg) {
         try {
           final m = json.decode(msg as String);
-          if (m is Map) _handle(Map<String, dynamic>.from(m));
+          if (m is Map) _handle(Map<String, dynamic>.from(m), ws);
         } catch (_) {}
       },
       onDone: () => clients.value = max(0, clients.value - 1),
@@ -146,7 +150,15 @@ class RemoteControlServer {
 
   // ---- Exécution des commandes ---------------------------------------------
 
-  static void _handle(Map<String, dynamic> m) {
+  static void _handle(Map<String, dynamic> m, WebSocket ws) {
+    if (m['q'] == 'favorites') {
+      _sendFavorites(ws);
+      return;
+    }
+    if (m['play'] is Map) {
+      _play(Map<String, dynamic>.from(m['play'] as Map));
+      return;
+    }
     final key = m['k'] as String?;
     final player = m['p'] as String?;
     final text = m['t'] as String?;
@@ -161,7 +173,7 @@ class RemoteControlServer {
     if (key == null) return;
     final node = FocusManager.instance.primaryFocus;
     // Lecteur ouvert : il gère lui-même OK, flèches et Menu.
-    if (node?.debugLabel == 'tv-player') {
+    if (TvPlayerKeys.isOpen && key != 'back' && key != 'home') {
       EventBus().emit('remote_player', key);
       return;
     }
@@ -186,6 +198,47 @@ class RemoteControlServer {
       case 'menu':
         final ctx = node?.context;
         if (ctx != null) Actions.maybeInvoke(ctx, const TvMenuIntent());
+    }
+  }
+
+  /// Chaînes favorites (et films / séries favoris) envoyées au téléphone.
+  static Future<void> _sendFavorites(WebSocket ws) async {
+    try {
+      final favs = await FavoritesRepository().getAllFavorites();
+      ws.add(json.encode({
+        'favorites': [
+          for (final f in favs)
+            {
+              'id': f.id,
+              'type': f.contentType.name,
+              'name': f.name,
+              'image': f.imagePath ?? '',
+            },
+        ],
+      }));
+    } catch (e) {
+      ws.add(json.encode({'favorites': [], 'error': '$e'}));
+    }
+  }
+
+  /// Lance un favori sur la télé (ferme le lecteur en cours si besoin).
+  static Future<void> _play(Map<String, dynamic> m) async {
+    try {
+      final repo = FavoritesRepository();
+      final favs = await repo.getAllFavorites();
+      final fav = favs.where((f) => f.id == m['id']).firstOrNull;
+      if (fav == null) return;
+      final item = await repo.getContentItemFromFavorite(fav) ?? FavoritesSection.favoriteToContentItem(fav);
+      final nav = appNavigatorKey.currentState;
+      if (nav == null) return;
+      if (TvPlayerKeys.isOpen) {
+        nav.pop();
+        await Future.delayed(const Duration(milliseconds: 400));
+      }
+      final ctx = appNavigatorKey.currentContext;
+      if (ctx != null && ctx.mounted) navigateByContentType(ctx, item);
+    } catch (e) {
+      debugPrint('Télécommande (lecture) : $e');
     }
   }
 
@@ -231,6 +284,14 @@ class RemoteControlServer {
   }
 }
 
+class RemoteFavorite {
+  final String id;
+  final String type; // liveStream | vod | series
+  final String name;
+  final String image;
+  const RemoteFavorite(this.id, this.type, this.name, this.image);
+}
+
 /// Une télé ou un PC trouvé sur le Wi-Fi.
 class RemoteDevice {
   final String name;
@@ -246,6 +307,16 @@ class RemoteControlClient {
   static const _kLast = 'remote_last_v1';
   static WebSocket? _ws;
   static final ValueNotifier<RemoteDevice?> connected = ValueNotifier(null);
+
+  /// Favoris reçus de la télé : (id, type, nom, image).
+  static final ValueNotifier<List<RemoteFavorite>?> favorites = ValueNotifier(null);
+
+  static void requestFavorites() => _send({'q': 'favorites'});
+
+  static void play(RemoteFavorite f) {
+    HapticFeedback.mediumImpact();
+    _send({'play': {'id': f.id}});
+  }
 
   static Future<List<RemoteDevice>> discover({Duration wait = const Duration(seconds: 2)}) async {
     final found = <String, RemoteDevice>{};
@@ -297,7 +368,18 @@ class RemoteControlClient {
       final ws = await WebSocket.connect('ws://${d.host}:${d.port}/ws?code=$code').timeout(const Duration(seconds: 5));
       _ws = ws;
       connected.value = d;
-      ws.listen((_) {}, onDone: () {
+      ws.listen((msg) {
+        try {
+          final j = json.decode(msg as String);
+          if (j is Map && j['favorites'] is List) {
+            favorites.value = [
+              for (final f in j['favorites'] as List)
+                if (f is Map)
+                  RemoteFavorite('${f['id']}', '${f['type']}', '${f['name']}', '${f['image'] ?? ''}'),
+            ];
+          }
+        } catch (_) {}
+      }, onDone: () {
         if (_ws == ws) {
           _ws = null;
           connected.value = null;

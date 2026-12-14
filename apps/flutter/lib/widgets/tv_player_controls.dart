@@ -18,7 +18,16 @@ class TvPlayerKeys extends StatefulWidget {
   final void Function(int delta) onChannel;
   final Widget child;
 
+  /// Touches de la télécommande de la télé (mode TV). Sinon, seules les
+  /// commandes du téléphone sont reçues.
+  final bool keys;
+
+  /// Lecteur ouvert : la télécommande du téléphone lui envoie ses touches.
+  static int _open = 0;
+  static bool get isOpen => _open > 0;
+
   const TvPlayerKeys({
+    this.keys = true,
     super.key,
     required this.player,
     required this.isLive,
@@ -35,18 +44,22 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
   final _focus = FocusNode(debugLabel: 'tv-player');
   bool _osd = false;
   Timer? _hide;
+  double? _beforeMute;
+  bool _showVolume = false;
   StreamSubscription? _remote;
 
   @override
   void initState() {
     super.initState();
     // Commandes venues de la télécommande du téléphone.
+    TvPlayerKeys._open++;
     _remote = EventBus().on<String>('remote_player').listen(_onRemote);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+    if (widget.keys) WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
   @override
   void dispose() {
+    TvPlayerKeys._open--;
     _hide?.cancel();
     _remote?.cancel();
     _focus.dispose();
@@ -80,7 +93,43 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
     }
   }
 
+  void _volume(double delta) {
+    final v = (widget.player.state.volume + delta).clamp(0.0, 100.0);
+    widget.player.setVolume(v);
+    if (v > 0) _beforeMute = null;
+  }
+
   void _onRemote(String cmd) {
+    _showVolume = cmd.startsWith('vol') || cmd == 'mute';
+    switch (cmd) {
+      case 'vol+':
+        _volume(10);
+        _show();
+        return;
+      case 'vol-':
+        _volume(-10);
+        _show();
+        return;
+      case 'mute':
+        final before = _beforeMute;
+        if (before != null) {
+          widget.player.setVolume(before);
+          _beforeMute = null;
+        } else {
+          _beforeMute = widget.player.state.volume;
+          widget.player.setVolume(0);
+        }
+        _show();
+        return;
+      case 'ch+':
+        _next(1);
+        _show();
+        return;
+      case 'ch-':
+        _next(-1);
+        _show();
+        return;
+    }
     final key = remoteKeys[cmd];
     if (key != null) {
       _handle(key, true);
@@ -119,6 +168,7 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
   };
 
   KeyEventResult _handle(LogicalKeyboardKey k, bool down) {
+    _showVolume = false;
     if (k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.enter ||
         k == LogicalKeyboardKey.numpadEnter ||
@@ -171,8 +221,9 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
   Widget build(BuildContext context) {
     return Focus(
       focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _onKey,
+      autofocus: widget.keys,
+      canRequestFocus: widget.keys,
+      onKeyEvent: widget.keys ? _onKey : null,
       child: Stack(
         children: [
           widget.child,
@@ -215,7 +266,12 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
                                   style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
                                 ),
                               ),
-                              if (!widget.isLive && total > Duration.zero)
+                              if (_showVolume)
+                                Text(
+                                  st.volume <= 0 ? '🔇 Muet' : '🔊 ${st.volume.round()} %',
+                                  style: const TextStyle(color: Colors.white, fontSize: 18),
+                                )
+                              else if (!widget.isLive && total > Duration.zero)
                                 Text('${_fmt(pos)} / ${_fmt(total)}', style: const TextStyle(color: Colors.white70)),
                             ],
                           ),
