@@ -311,7 +311,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   double _sideWidth(BuildContext context) => (MediaQuery.sizeOf(context).width * 0.22).clamp(230.0, 340.0);
 
-  static const _ok = {
+  static final _ok = {
     LogicalKeyboardKey.select,
     LogicalKeyboardKey.enter,
     LogicalKeyboardKey.numpadEnter,

@@ -12,7 +12,7 @@ import 'package:another_iptv_player/repositories/favorites_repository.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:another_iptv_player/widgets/watch_history/favorites_section.dart';
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
-import 'package:another_iptv_player/models/content_type.dart';
+import 'package:another_iptv_player/models/content_type.dart' as model;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -237,7 +237,7 @@ class RemoteControlServer {
       if (fav == null) return;
       // TV en direct ouverte : la chaîne y change directement.
       final live = LiveTvScreen.remotePlay;
-      if (fav.contentType == ContentType.liveStream && live != null) {
+      if (fav.contentType == model.ContentType.liveStream && live != null) {
         await live(fav.streamId);
         return;
       }
