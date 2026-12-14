@@ -16,6 +16,7 @@ import 'package:another_iptv_player/services/tv_data_service.dart';
 import 'package:another_iptv_player/screens/live_guide_screen.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -119,6 +120,18 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   /// Qualité choisie pour chaque chaîne : on ne la redemande plus.
   Map<String, String> _qualityByChannel = {};
 
+  // Surveillance de la lecture : coupure internet, chaîne bloquée, serveur.
+  Timer? _watchdog;
+  Duration _lastPos = Duration.zero;
+  DateTime _lastProgress = DateTime.now();
+  bool _stalling = false;
+  int _stallRetries = 0;
+  String? _alert;
+  IconData _alertIcon = Icons.info_outline;
+  LiveStream? _fallbackFrom; // qualité d'origine pendant un passage en dessous
+  Timer? _returnTimer;
+  StreamSubscription? _netSub;
+
   /// Barre de la chaîne en cours (en bas) : logo, programme, qualités.
   bool _info = false;
   bool _infoFocus = false;
@@ -213,6 +226,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     TvData.logosReady.removeListener(_onLogos);
     _selEpgTimer?.cancel();
     _infoTimer?.cancel();
+    _watchdog?.cancel();
+    _returnTimer?.cancel();
+    _netSub?.cancel();
     if (LiveTvScreen.remotePlay == playFromRemote) LiveTvScreen.remotePlay = null;
     ConnectionGuard.lastPlaybackEnd = DateTime.now();
     WakelockPlus.disable();
@@ -258,6 +274,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<void> _init() async {
     _errSub = _player.stream.error.listen((e) => _onPlayError('$e'));
+    _watchdog = Timer.periodic(const Duration(seconds: 2), (_) => _watch());
     _sizeSub = _player.stream.width.listen((w) {
       if ((w ?? 0) > 0 && !_hasPicture && mounted) setState(() => _hasPicture = true);
     });
@@ -447,6 +464,108 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     });
   }
 
+  void _setAlert(String? text, [IconData icon = Icons.info_outline]) {
+    if (!mounted) return;
+    setState(() {
+      _alert = text;
+      _alertIcon = icon;
+    });
+  }
+
+  /// Toutes les 2 s : l'image avance-t-elle encore ?
+  void _watch() {
+    final l = _playing;
+    if (l == null || !_hasPicture || _replayTitle != null || !_player.state.playing) {
+      _lastProgress = DateTime.now();
+      return;
+    }
+    final pos = _player.state.position;
+    if (pos != _lastPos) {
+      _lastPos = pos;
+      _lastProgress = DateTime.now();
+      if (_alert != null && !_stalling && _fallbackFrom == null) _setAlert(null);
+      _stallRetries = 0;
+      return;
+    }
+    if (DateTime.now().difference(_lastProgress) > const Duration(seconds: 8)) {
+      _onStall('image figée');
+    }
+  }
+
+  Future<void> _onStall(String why) async {
+    final l = _playing;
+    if (l == null || _stalling || !mounted) return;
+    _stalling = true;
+    _lastProgress = DateTime.now();
+    try {
+      // 1. Internet coupé ?
+      final net = await Connectivity().checkConnectivity();
+      final online = net.any((c) => c != ConnectivityResult.none);
+      if (!online) {
+        _setAlert('Connexion internet perdue — la chaîne reprendra dès son retour', Icons.wifi_off);
+        _netSub?.cancel();
+        _netSub = Connectivity().onConnectivityChanged.listen((r) {
+          if (r.any((c) => c != ConnectivityResult.none)) {
+            _netSub?.cancel();
+            _setAlert('Connexion revenue — reprise de la chaîne…', Icons.wifi);
+            final cur = _playing;
+            if (cur != null) _reopen(cur);
+          }
+        });
+        return;
+      }
+      // 2. Qualité en dessous disponible : on y passe, retour plus tard.
+      final v = _variantsOf(l);
+      final i = v.indexWhere((x) => x.stream.streamId == l.streamId);
+      if (i >= 0 && i + 1 < v.length) {
+        final lower = v[i + 1];
+        _fallbackFrom ??= l;
+        _setAlert('La chaîne se bloque ($why) : passage en ${lower.quality.isEmpty ? 'qualité inférieure' : lower.quality}…',
+            Icons.swap_vert);
+        await _play(lower.stream, bouquet: _playingBouquet ?? 'fav', list: _playingList, exact: true);
+        _returnTimer?.cancel();
+        _returnTimer = Timer(const Duration(minutes: 3), _tryReturn);
+        return;
+      }
+      // 3. Sinon : on relance la même chaîne, puis on prévient.
+      _stallRetries++;
+      if (_stallRetries <= 3) {
+        _setAlert('Le serveur ne répond plus ($why) — nouvelle tentative $_stallRetries/3…', Icons.cloud_off);
+        await _reopen(l);
+      } else {
+        _setAlert('Le serveur du fournisseur ne répond pas pour cette chaîne. Essaie-en une autre.', Icons.error_outline);
+      }
+    } finally {
+      Future.delayed(const Duration(seconds: 6), () => _stalling = false);
+    }
+  }
+
+  Future<void> _reopen(LiveStream l) async {
+    _lastProgress = DateTime.now();
+    try {
+      await _player.open(Media(_urls(l)[_attempt.clamp(0, _urls(l).length - 1)]), play: true);
+    } catch (_) {}
+  }
+
+  /// Après 3 min stables en qualité inférieure : on revient à la qualité choisie.
+  Future<void> _tryReturn() async {
+    final from = _fallbackFrom;
+    if (from == null || !mounted) return;
+    if (DateTime.now().difference(_lastProgress) > const Duration(seconds: 4)) {
+      _returnTimer = Timer(const Duration(minutes: 2), _tryReturn);
+      return;
+    }
+    _setAlert('Retour en ${LiveGrouping.qualityOf(from.name).isEmpty ? 'qualité normale' : LiveGrouping.qualityOf(from.name)}…',
+        Icons.hd);
+    _stalling = true;
+    _fallbackFrom = null;
+    await _play(from, bouquet: _playingBouquet ?? 'fav', list: _playingList, exact: true);
+    _stalling = false;
+    Future.delayed(const Duration(seconds: 5), () {
+      if (_alert != null && _alert!.startsWith('Retour')) _setAlert(null);
+    });
+  }
+
   /// Changer la qualité depuis la barre de la chaîne.
   Future<void> _switchQuality(LiveVariant v) async {
     final cur = _playing;
@@ -602,6 +721,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Future<void> _play(LiveStream l, {required String bouquet, required List<LiveStream> list, bool exact = false}) async {
     if (!exact) l = _pick(l);
     _replayTitle = null;
+    if (!_stalling) {
+      _fallbackFrom = null;
+      _returnTimer?.cancel();
+      _alert = null;
+      _stallRetries = 0;
+    }
+    _lastProgress = DateTime.now();
     unawaited(_loadEpg(l));
     setState(() {
       _playing = l;
@@ -635,7 +761,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   void _onPlayError(String e) {
     final l = _playing;
-    if (l == null || !mounted || _hasPicture) return;
+    if (l == null || !mounted) return;
+    if (_hasPicture) {
+      _onStall('erreur de lecture');
+      return;
+    }
     final urls = _urls(l);
     if (_attempt + 1 < urls.length) {
       _attempt++;
@@ -2019,6 +2149,37 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (_panel == _Panel.channels && _qualityFor != null) _buildQualityPicker(context),
                 if (_info && _panel != _Panel.channels && _playing != null) _buildInfoBar(context, size),
                 if (_desktop) _buildMouseBar(),
+                if (_alert != null)
+                  Positioned(
+                    top: 64,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: _glass(
+                        radius: 16,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(_alertIcon, color: Colors.amberAccent),
+                              const SizedBox(width: 10),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: size.width * 0.6),
+                                child: Text(_alert!, style: const TextStyle(color: Colors.white, fontSize: 15)),
+                              ),
+                              const SizedBox(width: 6),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _setAlert(null),
+                                icon: const Icon(Icons.close, color: Colors.white54, size: 18),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
