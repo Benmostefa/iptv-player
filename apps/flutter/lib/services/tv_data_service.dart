@@ -33,7 +33,34 @@ class SportEvent {
   final String sport;
   final DateTime? time;
   final String badge;
-  const SportEvent(this.name, this.league, this.sport, this.time, this.badge);
+  final String home;
+  final String away;
+  final String homeBadge;
+  final String awayBadge;
+  final String? homeScore;
+  final String? awayScore;
+  final String status;
+  const SportEvent(
+    this.name,
+    this.league,
+    this.sport,
+    this.time,
+    this.badge, {
+    this.home = '',
+    this.away = '',
+    this.homeBadge = '',
+    this.awayBadge = '',
+    this.homeScore,
+    this.awayScore,
+    this.status = '',
+  });
+
+  bool get isLive {
+    final t = time;
+    if (t == null) return false;
+    final n = DateTime.now();
+    return n.isAfter(t) && n.isBefore(t.add(const Duration(minutes: 115)));
+  }
 }
 
 /// Données TV venues d'internet : guide du fournisseur (programmes, replay),
@@ -137,6 +164,49 @@ class TvData {
     return '$_base/timeshift/${a['username']}/${a['password']}/$minutes/$start/${l.streamId}.ts';
   }
 
+  /// Chaîne qui diffuse le match : programme du guide qui cite une des
+  /// équipes, à l'heure du match.
+  static Future<Map<SportEvent, LiveStream>> channelsForMatches(
+    List<SportEvent> events,
+    List<LiveStream> sportChannels,
+  ) async {
+    String n(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[àâä]'), 'a')
+        .replaceAll(RegExp(r'[éèêë]'), 'e')
+        .replaceAll(RegExp(r'\b(fc|cf|ac|sc|as|ssc|afc|rc|cd|club|de|united|city)\b'), ' ')
+        .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final progs = <LiveStream, List<EpgProgram>>{};
+    final queue = [...sportChannels.take(60)];
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        final c = queue.removeLast();
+        progs[c] = await programs(c.streamId);
+      }
+    }
+    await Future.wait(List.generate(4, (_) => worker()));
+    final out = <SportEvent, LiveStream>{};
+    for (final e in events) {
+      final t = e.time;
+      final words = [n(e.home), n(e.away)].where((w) => w.length >= 3).toList();
+      if (t == null || words.isEmpty) continue;
+      for (final entry in progs.entries) {
+        final hit = entry.value.any((p) {
+          if (p.end.isBefore(t) || p.start.isAfter(t.add(const Duration(minutes: 30)))) return false;
+          final title = n('${p.title} ${p.description}');
+          return words.any((w) => title.contains(w) || title.contains(w.split(' ').first));
+        });
+        if (hit) {
+          out[e] = entry.key;
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
   // ---- Logos iptv-org ---------------------------------------------------------
 
   static Map<String, String>? _logos;
@@ -228,12 +298,20 @@ class TvData {
           DateTime? t;
           final ts = '${e['strTimestamp'] ?? ''}';
           if (ts.isNotEmpty) t = DateTime.tryParse(ts.endsWith('Z') || ts.contains('+') ? ts : '${ts}Z')?.toLocal();
+          String? str(dynamic v) => v == null || '$v' == 'null' || '$v'.isEmpty ? null : '$v';
           out.add(SportEvent(
             '${e['strEvent'] ?? ''}',
             '${e['strLeague'] ?? ''}',
             sport,
             t,
-            '${e['strLeagueBadge'] ?? e['strThumb'] ?? ''}',
+            str(e['strLeagueBadge']) ?? '',
+            home: str(e['strHomeTeam']) ?? '',
+            away: str(e['strAwayTeam']) ?? '',
+            homeBadge: str(e['strHomeTeamBadge']) ?? '',
+            awayBadge: str(e['strAwayTeamBadge']) ?? '',
+            homeScore: str(e['intHomeScore']),
+            awayScore: str(e['intAwayScore']),
+            status: str(e['strStatus']) ?? '',
           ));
         }
       } catch (_) {}

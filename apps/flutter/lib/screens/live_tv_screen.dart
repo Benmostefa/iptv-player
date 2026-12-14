@@ -14,6 +14,8 @@ import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/live_grouping.dart';
 import 'package:another_iptv_player/services/tv_data_service.dart';
 import 'package:another_iptv_player/screens/live_guide_screen.dart';
+import 'package:another_iptv_player/screens/matches_screen.dart';
+import 'package:another_iptv_player/services/weather_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -120,6 +122,19 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   /// Qualité choisie pour chaque chaîne : on ne la redemande plus.
   Map<String, String> _qualityByChannel = {};
 
+  // Programme en cours / suivant de chaque carte de chaîne.
+  final Map<String, (EpgProgram?, EpgProgram?)> _cardEpg = {};
+
+  (EpgProgram?, EpgProgram?)? _epgFor(LiveStream l) {
+    final c = _cardEpg[l.streamId];
+    if (c != null) return c;
+    _cardEpg[l.streamId] = (null, null);
+    TvData.nowNext(l.streamId).then((r) {
+      if (mounted) setState(() => _cardEpg[l.streamId] = r);
+    });
+    return null;
+  }
+
   // Surveillance de la lecture : coupure internet, chaîne bloquée, serveur.
   Timer? _watchdog;
   Duration _lastPos = Duration.zero;
@@ -181,6 +196,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     LiveTvScreen.remotePlay = playFromRemote;
     GuideReminders.onWatch = (l) => playFromRemote(l.streamId);
     TvData.logosReady.addListener(_onLogos);
+    WeatherService.current.addListener(_onLogos);
+    WeatherService.refresh();
     if (widget.startFullscreen && _desktop) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
     }
@@ -224,6 +241,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   void dispose() {
     LiveTvScreen._open--;
     TvData.logosReady.removeListener(_onLogos);
+    WeatherService.current.removeListener(_onLogos);
     _selEpgTimer?.cancel();
     _infoTimer?.cancel();
     _watchdog?.cancel();
@@ -918,6 +936,28 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
   }
 
+  /// Matchs du jour : écran avec équipes, heure et chaîne.
+  Future<void> _openMatches() async {
+    final sports = _bouquets
+        .where((b) => !_hiddenCountries.contains(b.country) && LiveGrouping.themeOf(b.name).$1 == 'sport')
+        .toList();
+    final channels = <LiveStream>[];
+    for (final b in sports.take(6)) {
+      channels.addAll((await _channelsOf(b.id)).map(_pick));
+      if (channels.length > 80) break;
+    }
+    if (!mounted) return;
+    final chosen = await Navigator.of(context).push<LiveStream>(
+      MaterialPageRoute(builder: (_) => MatchesScreen(sportChannels: channels)),
+    );
+    if (!mounted) return;
+    _focus.requestFocus();
+    if (chosen == null) return;
+    setState(() => _panel = _Panel.none);
+    final b = _bouquetIdFor(chosen.categoryId);
+    await _play(chosen, bouquet: b, list: await _channelsOf(b), exact: true);
+  }
+
   /// Match choisi : ouvre le bouquet Sport (du même pays si possible).
   void _openSportBouquet() {
     final playingCountry = _bouquets.where((b) => b.id == _playingBouquet).firstOrNull?.country;
@@ -981,7 +1021,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   int _rowSize(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width - _sideWidth(context) - 72;
-    return (w / 146).floor().clamp(3, 12);
+    return (w / 262).floor().clamp(2, 8);
   }
 
   double _sideWidth(BuildContext context) => (MediaQuery.sizeOf(context).width * 0.22).clamp(230.0, 340.0);
@@ -1094,6 +1134,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             _selectTheme(_themeIndex);
           } else if (e.id == 'guide') {
             _openGuide();
+          } else if (e.id == 'sport') {
+            _openMatches();
           } else if (e.id == 'more') {
             setState(() => _showAll = !_showAll);
             _scrollSide();
@@ -1701,7 +1743,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final v = _variantsOf(rep);
     return Positioned(
       left: 24 + _sideWidth(context) + 16,
-      bottom: 28 + 232 + 12,
+      bottom: 28 + 256 + 12,
       child: _glass(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -1767,7 +1809,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       left: left,
       right: 24,
       bottom: 28,
-      height: 232,
+      height: 256,
       // PC : la molette passe d'une ligne de chaînes à l'autre.
       child: Listener(
         onPointerSignal: (ev) {
@@ -1917,11 +1959,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
+  /// Carte de chaîne : nom, programme en cours, temps restant, ensuite.
   Widget _channelTile(LiveStream l, int index, bool sel) {
     final cur = _playing;
     final playing = cur != null && (_repOf[cur.streamId] ?? cur.streamId) == l.streamId;
     final qualities = [for (final v in _variantsOf(l)) if (v.quality.isNotEmpty) v.quality];
     final fav = _favorites.any((f) => (_repOf[f.streamId] ?? f.streamId) == l.streamId);
+    final epg = _epgFor(_pick(l));
+    final now = epg?.$1;
+    final next = epg?.$2;
+    final name = LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name);
+    final progress = now == null
+        ? null
+        : (DateTime.now().difference(now.start).inSeconds / now.end.difference(now.start).inSeconds).clamp(0.0, 1.0);
+    final left = now == null ? null : now.end.difference(DateTime.now()).inMinutes;
+    String hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    const blue = Color(0xFF2F6FE4);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
@@ -1929,61 +1982,155 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         _touch();
       },
       child: GestureDetector(
-      onTap: () {
-        setState(() {
-          _stripIndex = index;
-          _panel = _Panel.channels;
-        });
-        _handle(LogicalKeyboardKey.select);
-      },
-      onSecondaryTap: () => _toggleFavorite(l),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        width: 134,
-        margin: const EdgeInsets.only(right: 12),
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: sel ? Colors.white.withValues(alpha: 0.92) : Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: playing ? Colors.redAccent : Colors.transparent, width: 2),
+        onTap: () {
+          setState(() {
+            _stripIndex = index;
+            _panel = _Panel.channels;
+          });
+          _handle(LogicalKeyboardKey.select);
+        },
+        onSecondaryTap: () => _toggleFavorite(l),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          width: 250,
+          margin: const EdgeInsets.only(right: 12),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          decoration: BoxDecoration(
+            color: sel ? blue.withValues(alpha: 0.92) : const Color(0xFF1C2333).withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: playing ? Colors.pinkAccent : Colors.white.withValues(alpha: 0.06), width: playing ? 2 : 1),
+            boxShadow: sel ? [BoxShadow(color: blue.withValues(alpha: 0.45), blurRadius: 18)] : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  SizedBox(width: 34, height: 24, child: _logo(l.streamIcon, 24, l.name)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${index + 1}  $name',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (fav) const Icon(Icons.star, size: 14, color: Colors.amber),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                now?.title ?? 'Programme non communiqué',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: now == null ? Colors.white54 : Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (left != null)
+                Text('RESTE $left MIN.', style: const TextStyle(color: Colors.white60, fontSize: 10, letterSpacing: 0.6)),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: progress ?? 0,
+                  minHeight: 3,
+                  backgroundColor: Colors.white24,
+                  color: Colors.pinkAccent,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                next?.title ?? (qualities.length > 1 ? qualities.join(' · ') : ''),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              if (next != null)
+                Text('ENSUITE, À ${hm(next.start)}', style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 0.6)),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  /// En haut, au centre : ce qui passe sur la chaîne en cours.
+  Widget _buildNowPlaying(Size size) {
+    final l = _playing;
+    if (l == null) return const SizedBox.shrink();
+    final name = LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name);
+    return Positioned(
+      top: 22,
+      left: size.width * 0.28,
+      right: size.width * 0.28,
+      child: IgnorePointer(
         child: Column(
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text('${index + 1}', style: TextStyle(color: sel ? Colors.black54 : Colors.white54, fontSize: 12)),
-                const Spacer(),
-                if (fav) Icon(Icons.star, size: 14, color: sel ? Colors.orange : Colors.amber),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(color: const Color(0xFFE0245E), borderRadius: BorderRadius.circular(20)),
+                  child: Text(_replayTitle != null ? 'REPLAY' : 'EN DIRECT',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600,
+                          shadows: [Shadow(blurRadius: 8)])),
+                ),
               ],
             ),
-            Expanded(child: Center(child: _logo(l.streamIcon, 58, l.name))),
-            if (qualities.length > 1)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  qualities.join(' · '),
-                  style: TextStyle(
-                    color: sel ? Colors.deepPurple : Colors.lightBlueAccent,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 2),
+            const SizedBox(height: 6),
             Text(
-              LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name),
-              maxLines: 2,
-              textAlign: TextAlign.center,
+              _replayTitle ?? (_epgNow?.replaceFirst(RegExp(r'^\d\d:\d\d\s+'), '') ?? ''),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: sel ? Colors.black : Colors.white,
-                fontSize: 12,
-                fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-              ),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800,
+                  shadows: [Shadow(blurRadius: 14)]),
+            ),
+            Text(
+              _bouquetName(_playingBouquet).toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 12, letterSpacing: 1, shadows: [Shadow(blurRadius: 8)]),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// Heure et météo en grand, en haut à droite (comme sur une box TV).
+  Widget _buildClock() {
+    final w = WeatherService.current.value;
+    return Positioned(
+      top: 18,
+      right: 28,
+      child: IgnorePointer(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            if (w != null)
+              Text('${w.icon}  ${w.temperature.round()}°C',
+                  style: const TextStyle(color: Colors.white, fontSize: 20, shadows: [Shadow(blurRadius: 10)])),
+            Text(_time,
+                style: const TextStyle(
+                    color: Colors.white, fontSize: 56, fontWeight: FontWeight.w300, height: 1.05,
+                    shadows: [Shadow(blurRadius: 14)])),
+            Text(_date,
+                style: const TextStyle(color: Colors.white70, fontSize: 15, shadows: [Shadow(blurRadius: 10)])),
+          ],
+        ),
       ),
     );
   }
@@ -2144,6 +2291,25 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     ),
                   ),
                 _buildBanner(size),
+                if (_panel != _Panel.none || _info) ...[
+                  // Voile sombre pour bien lire les menus.
+                  const Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x99000000), Color(0x22000000), Color(0xAA000000)],
+                            stops: [0, 0.45, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  _buildNowPlaying(size),
+                  _buildClock(),
+                ],
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
                 if (_panel == _Panel.channels && _qualityFor != null) _buildQualityPicker(context),

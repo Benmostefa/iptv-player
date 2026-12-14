@@ -5,6 +5,7 @@ import 'package:another_iptv_player/services/live_grouping.dart';
 import 'package:another_iptv_player/services/tv_data_service.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 /// Ce que le guide demande à la TV : regarder une chaîne, ou un replay.
@@ -71,78 +72,70 @@ class GuideReminders {
   }
 }
 
-/// Guide des programmes du bouquet : en direct, replay, rappels.
-class LiveGuideScreen extends StatelessWidget {
+/// Guide des programmes en grille (ligne du temps) : chaînes à gauche,
+/// programmes placés selon l'heure, trait « maintenant », détails en haut.
+class LiveGuideScreen extends StatefulWidget {
   final String title;
   final List<LiveStream> channels;
   const LiveGuideScreen({super.key, required this.title, required this.channels});
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0E1117),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0E1117),
-        foregroundColor: Colors.white,
-        title: Text('Guide des programmes · $title'),
-      ),
-      body: channels.isEmpty
-          ? const Center(child: Text('Aucune chaîne.', style: TextStyle(color: Colors.white60)))
-          : ListView.builder(
-              itemCount: channels.length,
-              itemExtent: 112,
-              itemBuilder: (_, i) => _GuideRow(stream: channels[i], first: i == 0),
-            ),
-    );
-  }
+  State<LiveGuideScreen> createState() => _LiveGuideScreenState();
 }
 
-class _GuideRow extends StatefulWidget {
-  final LiveStream stream;
-  final bool first;
-  const _GuideRow({required this.stream, required this.first});
+class _LiveGuideScreenState extends State<LiveGuideScreen> {
+  static const _ppm = 5.0; // pixels par minute (30 min = 150 px)
+  static const _chanW = 210.0;
+  static const _rowH = 74.0;
+  static const _accent = Color(0xFF34D399);
 
-  @override
-  State<_GuideRow> createState() => _GuideRowState();
-}
-
-class _GuideRowState extends State<_GuideRow> {
-  final _scroll = ScrollController();
-  List<EpgProgram>? _programs;
+  late final DateTime _start;
+  late final DateTime _end;
+  double _h = 0; // décalage horizontal en pixels
+  double _viewW = 800;
+  final Map<String, List<EpgProgram>> _progs = {};
+  (LiveStream, EpgProgram)? _focused;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
-    TvData.programs(widget.stream.streamId).then((p) {
-      if (!mounted) return;
-      setState(() => _programs = p);
-      // Se placer sur le programme en cours.
-      final i = p.indexWhere((x) => x.isNow);
-      if (i > 0) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scroll.hasClients) {
-            _scroll.jumpTo((i * 232.0).clamp(0.0, _scroll.position.maxScrollExtent));
-          }
-        });
-      }
+    final now = DateTime.now();
+    _start = DateTime(now.year, now.month, now.day, now.hour).subtract(const Duration(hours: 3));
+    _end = _start.add(const Duration(hours: 30));
+    _h = (now.difference(_start).inMinutes - 30) * _ppm;
+    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
     });
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _tick?.cancel();
     super.dispose();
   }
 
-  void _tap(EpgProgram p) {
-    final l = widget.stream;
+  double _x(DateTime t) => t.difference(_start).inSeconds / 60 * _ppm;
+  double get _total => _x(_end);
+
+  void _scrollTo(double h) {
+    setState(() => _h = h.clamp(0.0, (_total - _viewW + 40).clamp(0.0, double.infinity)));
+  }
+
+  void _load(LiveStream l) {
+    if (_progs.containsKey(l.streamId)) return;
+    _progs[l.streamId] = const [];
+    TvData.programs(l.streamId).then((p) {
+      if (mounted) setState(() => _progs[l.streamId] = p.isEmpty ? const [] : p);
+    });
+  }
+
+  void _tap(LiveStream l, EpgProgram p) {
     if (p.isNow) {
       Navigator.pop(context, GuideChoice(l));
     } else if (p.isPast) {
       if (!p.hasArchive) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pas de replay pour cette chaîne.')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pas de replay pour cette chaîne.')));
         return;
       }
       Navigator.pop(context, GuideChoice(l, replayUrl: TvData.replayUrl(l, p), replayTitle: p.title));
@@ -156,137 +149,330 @@ class _GuideRowState extends State<_GuideRow> {
     }
   }
 
+  String _hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
   @override
   Widget build(BuildContext context) {
-    final l = widget.stream;
-    final logo = l.streamIcon.isNotEmpty ? l.streamIcon : (TvData.logoFor(l.name) ?? '');
-    final progs = _programs;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+    final f = _focused;
+    final nowX = _x(DateTime.now()) - _h;
+    return Scaffold(
+      backgroundColor: const Color(0xFF101114),
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // En-tête : titre + programme sélectionné.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 24, 6),
+              child: Row(
+                children: [
+                  IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back, color: Colors.white)),
+                  const SizedBox(width: 6),
+                  Text('Guide des programmes',
+                      style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700)),
+                  const SizedBox(width: 14),
+                  Text(widget.title, style: const TextStyle(color: Colors.white54, fontSize: 16)),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Plus tôt',
+                    onPressed: () => _scrollTo(_h - 300),
+                    icon: const Icon(Icons.chevron_left, color: Colors.white),
+                  ),
+                  TextButton(
+                    onPressed: () => _scrollTo((DateTime.now().difference(_start).inMinutes - 30) * _ppm),
+                    child: const Text('Maintenant', style: TextStyle(color: _accent, fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    tooltip: 'Plus tard',
+                    onPressed: () => _scrollTo(_h + 300),
+                    icon: const Icon(Icons.chevron_right, color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              height: 96,
+              margin: const EdgeInsets.fromLTRB(24, 0, 24, 10),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: f == null
+                  ? const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Choisis un programme : en direct, replay ou rappel.',
+                          style: TextStyle(color: Colors.white54)),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            if (f.$2.isNow)
+                              Container(
+                                margin: const EdgeInsets.only(right: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(color: Colors.pinkAccent, borderRadius: BorderRadius.circular(6)),
+                                child: const Text('EN DIRECT',
+                                    style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)),
+                              ),
+                            Flexible(
+                              child: Text(f.$2.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                            ),
+                            const SizedBox(width: 12),
+                            Text('${f.$2.hours}  ·  ${LiveGrouping.clean(f.$1.name)}',
+                                style: const TextStyle(color: Colors.white60)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Expanded(
+                          child: Text(
+                            f.$2.description.isEmpty ? ' ' : f.$2.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white70, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            Expanded(
+              child: LayoutBuilder(builder: (context, c) {
+                _viewW = c.maxWidth - _chanW;
+                return Listener(
+                  onPointerSignal: (ev) {
+                    if (ev is PointerScrollEvent && ev.scrollDelta.dx != 0) _scrollTo(_h + ev.scrollDelta.dx);
+                  },
+                  child: GestureDetector(
+                    onHorizontalDragUpdate: (d) => _scrollTo(_h - d.delta.dx),
+                    child: Stack(
+                      children: [
+                        Column(
+                          children: [
+                            _ruler(),
+                            Expanded(
+                              child: ListView.builder(
+                                itemCount: widget.channels.length,
+                                itemExtent: _rowH,
+                                itemBuilder: (_, i) => _row(widget.channels[i], i == 0),
+                              ),
+                            ),
+                          ],
+                        ),
+                        // Trait « maintenant ».
+                        if (nowX >= 0 && nowX <= _viewW)
+                          Positioned(
+                            left: _chanW + nowX,
+                            top: 22,
+                            bottom: 0,
+                            child: IgnorePointer(child: Container(width: 2, color: _accent)),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ruler() {
+    final marks = <Widget>[];
+    var t = _start;
+    while (t.isBefore(_end)) {
+      final x = _x(t) - _h;
+      if (x > -160 && x < _viewW + 10) {
+        marks.add(Positioned(
+          left: x,
+          top: 0,
+          child: Text(_hm(t), style: const TextStyle(color: Colors.white54, fontSize: 13)),
+        ));
+      }
+      t = t.add(const Duration(minutes: 30));
+    }
+    final nowX = _x(DateTime.now()) - _h;
+    return SizedBox(
+      height: 30,
       child: Row(
         children: [
           SizedBox(
-            width: 170,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: logo.isEmpty
-                      ? const Icon(Icons.live_tv, color: Colors.white38)
-                      : CachedNetworkImage(
-                          imageUrl: logo,
-                          fit: BoxFit.contain,
-                          errorWidget: (_, __, ___) => const Icon(Icons.live_tv, color: Colors.white38),
-                        ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            width: _chanW,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 24),
+              child: Text('Aujourd\'hui', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          Expanded(
+            child: ClipRect(
+              child: Stack(
+                children: [
+                  ...marks,
+                  if (nowX >= 0 && nowX <= _viewW)
+                    Positioned(
+                      left: (nowX - 24).clamp(0.0, _viewW),
+                      top: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                        decoration: BoxDecoration(color: _accent, borderRadius: BorderRadius.circular(8)),
+                        child: Text(_hm(DateTime.now()),
+                            style: const TextStyle(color: Colors.black, fontSize: 12, fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(LiveStream l, bool first) {
+    _load(l);
+    final progs = _progs[l.streamId] ?? const [];
+    final logo = l.streamIcon.isNotEmpty ? l.streamIcon : (TvData.logoFor(l.name) ?? '');
+    return Container(
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06)))),
+      child: Row(
+        children: [
+          SizedBox(
+            width: _chanW,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 24, right: 10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 54,
+                    height: 40,
+                    child: logo.isEmpty
+                        ? const Icon(Icons.live_tv, color: Colors.white38)
+                        : CachedNetworkImage(
+                            imageUrl: logo,
+                            fit: BoxFit.contain,
+                            errorWidget: (_, __, ___) => const Icon(Icons.live_tv, color: Colors.white38),
+                          ),
                   ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      LiveGrouping.clean(l.name).isEmpty ? l.name : LiveGrouping.clean(l.name),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: ClipRect(
+              child: progs.isEmpty
+                  ? const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: Text('Pas de programme fourni', style: TextStyle(color: Colors.white24)),
+                      ),
+                    )
+                  : Stack(
+                      children: [
+                        for (final p in progs)
+                          if (_x(p.end) - _h > -40 && _x(p.start) - _h < _viewW + 40) _cell(l, p, first),
+                      ],
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(LiveStream l, EpgProgram p, bool firstRow) {
+    final left = _x(p.start) - _h;
+    final width = (_x(p.end) - _x(p.start) - 4).clamp(24.0, double.infinity);
+    final focused = _focused != null && _focused!.$1.streamId == l.streamId && _focused!.$2 == p;
+    final reminded = GuideReminders.has(l, p);
+    final bg = focused
+        ? Colors.white
+        : p.isNow
+            ? const Color(0xFF2B3A67)
+            : p.isPast
+                ? const Color(0xFF17191E)
+                : const Color(0xFF22252C);
+    final fg = focused ? Colors.black : (p.isPast && !p.hasArchive ? Colors.white38 : Colors.white);
+    return Positioned(
+      left: left,
+      top: 6,
+      bottom: 6,
+      width: width,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          autofocus: firstRow && p.isNow,
+          borderRadius: BorderRadius.circular(10),
+          focusColor: Colors.transparent,
+          onFocusChange: (on) {
+            if (!on) return;
+            setState(() => _focused = (l, p));
+            // Garder le programme visible.
+            final x = _x(p.start) - _h;
+            if (x < 0 || x > _viewW - 160) _scrollTo(_x(p.start) - 60);
+          },
+          onHover: (on) {
+            if (on) setState(() => _focused = (l, p));
+          },
+          onTap: () => _tap(l, p),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
+                  children: [
+                    if (p.isNow)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 6),
+                        child: Icon(Icons.circle, size: 8, color: Colors.redAccent),
+                      ),
+                    if (p.isPast && p.hasArchive)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(Icons.history, size: 13, color: fg),
+                      ),
+                    if (reminded)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(Icons.notifications_active, size: 13, color: focused ? Colors.black : Colors.amber),
+                      ),
+                    Expanded(
+                      child: Text(p.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: fg, fontWeight: FontWeight.w600, fontSize: 13)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  p.isNow ? '${p.end.difference(DateTime.now()).inMinutes} min restantes' : p.hours,
+                  maxLines: 1,
+                  style: TextStyle(color: focused ? Colors.black54 : Colors.white54, fontSize: 11),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: progs == null
-                ? const Align(
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-                  )
-                : progs.isEmpty
-                    ? const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text('Pas de programme fourni pour cette chaîne.', style: TextStyle(color: Colors.white38)),
-                      )
-                    : ListView.separated(
-                        controller: _scroll,
-                        scrollDirection: Axis.horizontal,
-                        itemCount: progs.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (_, i) {
-                          final p = progs[i];
-                          final reminded = GuideReminders.has(l, p);
-                          final color = p.isNow
-                              ? const Color(0xFF3A2D7A)
-                              : p.isPast
-                                  ? const Color(0xFF161A22)
-                                  : const Color(0xFF1E2430);
-                          String tag;
-                          IconData icon;
-                          if (p.isNow) {
-                            tag = 'En direct';
-                            icon = Icons.play_circle_fill;
-                          } else if (p.isPast) {
-                            tag = p.hasArchive ? 'Replay' : 'Terminé';
-                            icon = p.hasArchive ? Icons.history : Icons.block;
-                          } else {
-                            tag = reminded ? 'Rappel activé' : 'Me prévenir';
-                            icon = reminded ? Icons.notifications_active : Icons.notifications_none;
-                          }
-                          final progress = p.isNow
-                              ? DateTime.now().difference(p.start).inSeconds / p.end.difference(p.start).inSeconds
-                              : null;
-                          return SizedBox(
-                            width: 224,
-                            child: Material(
-                              color: color,
-                              borderRadius: BorderRadius.circular(12),
-                              child: InkWell(
-                                autofocus: widget.first && p.isNow,
-                                borderRadius: BorderRadius.circular(12),
-                                focusColor: Colors.white24,
-                                onTap: () => _tap(p),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(10),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(p.hours, style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                                      const SizedBox(height: 2),
-                                      Expanded(
-                                        child: Text(
-                                          p.title,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.isPast && !p.hasArchive ? Colors.white38 : Colors.white,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                      if (progress != null)
-                                        Padding(
-                                          padding: const EdgeInsets.only(bottom: 4),
-                                          child: LinearProgressIndicator(
-                                            value: progress.clamp(0.0, 1.0),
-                                            minHeight: 3,
-                                            color: Colors.redAccent,
-                                            backgroundColor: Colors.white12,
-                                          ),
-                                        ),
-                                      Row(
-                                        children: [
-                                          Icon(icon, size: 14, color: Colors.white70),
-                                          const SizedBox(width: 4),
-                                          Text(tag, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-          ),
-        ],
+        ),
       ),
     );
   }
