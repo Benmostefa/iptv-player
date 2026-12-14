@@ -120,24 +120,30 @@ class LiveGrouping {
       .replaceAll(RegExp(r'[ùûü]'), 'u')
       .replaceAll(RegExp(r'[^a-z0-9+]+'), '');
 
-  static IconData iconOf(String name) {
+  /// Thème d'un bouquet : (clé, nom, icône).
+  static (String, String, IconData) themeOf(String name) {
     final n = _key(name);
     bool has(List<String> words) => words.any(n.contains);
     if (has(['sport', 'bein', 'foot', 'rmc', 'eurosport', 'dazn', 'nba', 'f1', 'ligue', 'match', 'ufc', 'boxe'])) {
-      return Icons.sports_soccer;
+      return ('sport', 'Sport', Icons.sports_soccer);
     }
-    if (has(['news', 'info', 'actualit'])) return Icons.newspaper;
-    if (has(['kid', 'enfant', 'jeunesse', 'cartoon', 'disney', 'junior', 'anime', 'manga'])) return Icons.child_care;
-    if (has(['cinema', 'film', 'movie', 'canal', 'ocs', 'cine'])) return Icons.movie;
-    if (has(['serie', 'show'])) return Icons.tv;
-    if (has(['music', 'musique', 'radio', 'mtv'])) return Icons.music_note;
-    if (has(['doc', 'decouverte', 'nature', 'national', 'histoire', 'animal', 'science'])) return Icons.public;
-    if (has(['islam', 'coran', 'quran', 'relig', 'church', 'chretien'])) return Icons.mosque;
-    if (has(['ppv', 'event', 'evenement', 'live'])) return Icons.event;
-    if (has(['tnt', 'general', 'national', 'regional', 'local'])) return Icons.live_tv;
-    if (has(['vod', '24/7', '247'])) return Icons.video_library;
-    return Icons.tv;
+    if (has(['news', 'info', 'actualit'])) return ('news', 'Information', Icons.newspaper);
+    if (has(['kid', 'enfant', 'jeunesse', 'cartoon', 'disney', 'junior', 'anime', 'manga'])) {
+      return ('kids', 'Enfants', Icons.child_care);
+    }
+    if (has(['cinema', 'film', 'movie', 'canal', 'ocs', 'cine'])) return ('movies', 'Cinéma', Icons.movie);
+    if (has(['serie', 'show'])) return ('series', 'Séries', Icons.tv);
+    if (has(['music', 'musique', 'radio', 'mtv'])) return ('music', 'Musique', Icons.music_note);
+    if (has(['doc', 'decouverte', 'nature', 'geo', 'histoire', 'animal', 'science'])) {
+      return ('docs', 'Documentaires', Icons.public);
+    }
+    if (has(['islam', 'coran', 'quran', 'relig', 'church', 'chretien'])) return ('religion', 'Religion', Icons.mosque);
+    if (has(['ppv', 'event', 'evenement'])) return ('events', 'Événements', Icons.event);
+    if (has(['vod', '247'])) return ('vod', '24/7', Icons.video_library);
+    return ('general', 'Généralistes', Icons.live_tv);
   }
+
+  static IconData iconOf(String name) => themeOf(name).$3;
 
   /// Regroupe les catégories du fournisseur par pays + thème.
   static List<LiveBouquet> bouquets(List<Category> cats) {

@@ -12,6 +12,8 @@ import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/services/connection_guard.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/live_grouping.dart';
+import 'package:another_iptv_player/services/tv_data_service.dart';
+import 'package:another_iptv_player/screens/live_guide_screen.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
@@ -97,6 +99,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   LiveStream? _qualityFor;
   int _qIndex = 0;
 
+  // Matchs du jour, programme de la chaîne choisie dans la ligne.
+  List<SportEvent> _sportEvents = const [];
+  String? _selEpg;
+  Timer? _selEpgTimer;
+  String? _replayTitle;
+
   // Programme en cours / suivant (guide du fournisseur).
   String? _epgNow;
   String? _epgNext;
@@ -130,6 +138,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     WakelockPlus.enable();
     _remote = EventBus().on<String>('remote_player').listen(_onRemote);
     LiveTvScreen.remotePlay = playFromRemote;
+    GuideReminders.onWatch = (l) => playFromRemote(l.streamId);
+    TvData.logosReady.addListener(_onLogos);
     if (widget.startFullscreen && _desktop) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
     }
@@ -140,6 +150,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   bool _started = false;
+
+  void _onLogos() {
+    if (mounted) setState(() {});
+  }
 
   void _start() {
     if (_started) {
@@ -167,6 +181,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   @override
   void dispose() {
     LiveTvScreen._open--;
+    TvData.logosReady.removeListener(_onLogos);
+    _selEpgTimer?.cancel();
     if (LiveTvScreen.remotePlay == playFromRemote) LiveTvScreen.remotePlay = null;
     ConnectionGuard.lastPlaybackEnd = DateTime.now();
     WakelockPlus.disable();
@@ -306,7 +322,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   /// Bouquet (thème) contenant cette catégorie du fournisseur.
   String _bouquetIdFor(String id) {
-    if (id == 'fav') return id;
+    if (id == 'fav' || id.startsWith('fav:')) return id;
     for (final b in _bouquets) {
       if (b.id == id || b.categoryIds.contains(id)) return b.id;
     }
@@ -328,6 +344,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<List<LiveStream>> _channelsOf(String bouquet) async {
     if (bouquet == 'fav') return _group(_favorites);
+    if (bouquet.startsWith('fav:')) {
+      final key = bouquet.substring(4);
+      return _group(_favorites).where((l) => _themeOfStream(l).$1 == key).toList();
+    }
     final repo = AppState.xtreamCodeRepository;
     if (repo == null) return const [];
     final b = _bouquets.where((x) => x.id == _bouquetIdFor(bouquet)).firstOrNull;
@@ -403,6 +423,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     return [
       if (_countries.length > 1) const _Entry('flags', 'Pays'),
       const _Entry('fav', 'Chaînes favorites', icon: Icons.star_rounded),
+      // Favoris par thème (Sport, Cinéma, Info…).
+      for (final t in _favThemes) _Entry('fav:${t.$1}', '   ${t.$2} (${t.$4})', icon: t.$3),
+      const _Entry('guide', 'Guide des programmes', icon: Icons.calendar_month),
+      const _Entry('sport', 'Matchs du jour', icon: Icons.emoji_events),
       for (final b in pinned) entry(b, pinned: true),
       _Entry('more', _showAll ? 'Masquer les autres bouquets' : 'Tous les bouquets (${rest.length})',
           icon: _showAll ? Icons.remove : Icons.add),
@@ -411,8 +435,32 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     ];
   }
 
+  /// Thème d'une chaîne : celui de son bouquet.
+  (String, String, IconData) _themeOfStream(LiveStream l) {
+    final b = _bouquets.where((x) => x.categoryIds.contains(l.categoryId)).firstOrNull;
+    return LiveGrouping.themeOf(b?.name ?? l.name);
+  }
+
+  /// Thèmes présents dans les favoris : (clé, nom, icône, nombre).
+  List<(String, String, IconData, int)> get _favThemes {
+    if (_favorites.length < 2) return const [];
+    final counts = <String, (String, String, IconData, int)>{};
+    for (final f in _group(_favorites)) {
+      final t = _themeOfStream(f);
+      final c = counts[t.$1];
+      counts[t.$1] = (t.$1, t.$2, t.$3, (c?.$4 ?? 0) + 1);
+    }
+    if (counts.length < 2) return const [];
+    return counts.values.toList()..sort((a, b) => b.$4.compareTo(a.$4));
+  }
+
   String _bouquetName(String? id) {
     if (id == 'fav') return 'Chaînes favorites';
+    if (id == 'sport') return 'Matchs du jour';
+    if (id != null && id.startsWith('fav:')) {
+      final t = _favThemes.where((x) => 'fav:${x.$1}' == id).firstOrNull;
+      return 'Favoris · ${t?.$2 ?? ''}';
+    }
     final b = _bouquets.where((b) => b.id == id).firstOrNull;
     if (b == null) return '';
     return '${LiveGrouping.flagOf(b.country).$1}  ${b.name}';
@@ -425,6 +473,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<void> _play(LiveStream l, {required String bouquet, required List<LiveStream> list, bool exact = false}) async {
     if (!exact) l = _pick(l);
+    _replayTitle = null;
     unawaited(_loadEpg(l));
     setState(() {
       _playing = l;
@@ -524,6 +573,23 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _openStrip(String bouquet) async {
+    if (bouquet == 'sport') {
+      setState(() {
+        _panel = _Panel.channels;
+        _stripBouquet = 'sport';
+        _loadingStrip = true;
+        _strip = const [];
+      });
+      final ev = await TvData.sportToday();
+      if (!mounted || _stripBouquet != 'sport') return;
+      setState(() {
+        _sportEvents = ev;
+        _stripIndex = 0;
+        _loadingStrip = false;
+      });
+      _touch();
+      return;
+    }
     setState(() {
       _panel = _Panel.channels;
       _stripBouquet = bouquet;
@@ -540,7 +606,69 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _stripIndex = i < 0 ? 0 : i;
       _loadingStrip = false;
     });
+    _selectionChanged();
     _touch();
+  }
+
+  /// Programme en cours de la chaîne choisie dans la ligne (un peu après).
+  void _selectionChanged() {
+    _selEpgTimer?.cancel();
+    if (_stripBouquet == 'sport' || _strip.isEmpty) return;
+    final l = _pick(_strip[_stripIndex.clamp(0, _strip.length - 1)]);
+    setState(() => _selEpg = null);
+    _selEpgTimer = Timer(const Duration(milliseconds: 450), () async {
+      final (now, next) = await TvData.nowNext(l.streamId);
+      if (!mounted || _strip.isEmpty || _pick(_strip[_stripIndex.clamp(0, _strip.length - 1)]).streamId != l.streamId) return;
+      setState(() => _selEpg = now == null
+          ? null
+          : '${now.hours}  ${now.title}${next == null ? '' : '   ·   ensuite ${next.hours.split('–').first}  ${next.title}'}');
+    });
+  }
+
+  /// Guide des programmes du bouquet affiché (ou de la chaîne en cours).
+  Future<void> _openGuide() async {
+    var id = _stripBouquet;
+    if (id == null || id == 'sport') id = _playingBouquet ?? 'fav';
+    final channels = await _channelsOf(id);
+    if (!mounted) return;
+    final choice = await Navigator.of(context).push<GuideChoice>(MaterialPageRoute(
+      builder: (_) => LiveGuideScreen(title: _bouquetName(id), channels: [for (final c in channels) _pick(c)]),
+    ));
+    if (!mounted) return;
+    _focus.requestFocus();
+    if (choice == null) return;
+    setState(() => _panel = _Panel.none);
+    if (choice.replayUrl != null) {
+      await _playReplay(choice.stream, choice.replayUrl!, choice.replayTitle ?? '');
+    } else {
+      await _play(choice.stream, bouquet: id, list: channels, exact: true);
+    }
+  }
+
+  Future<void> _playReplay(LiveStream l, String url, String title) async {
+    setState(() {
+      _playing = l;
+      _replayTitle = title;
+      _hasPicture = false;
+      _status = 'Replay : « $title »…';
+    });
+    _flashBanner();
+    try {
+      await _player.open(Media(url), play: true);
+    } catch (e) {
+      setState(() => _status = 'Replay indisponible ($e)');
+    }
+  }
+
+  /// Match choisi : ouvre le bouquet Sport (du même pays si possible).
+  void _openSportBouquet() {
+    final playingCountry = _bouquets.where((b) => b.id == _playingBouquet).firstOrNull?.country;
+    final sports = _bouquets
+        .where((b) => !_hiddenCountries.contains(b.country) && LiveGrouping.themeOf(b.name).$1 == 'sport')
+        .toList()
+      ..sort((a, b) => (a.country == playingCountry ? 0 : 1).compareTo(b.country == playingCountry ? 0 : 1));
+    if (sports.isEmpty) return;
+    _openStrip(sports.first.id);
   }
 
   Future<void> _togglePin(String id) async {
@@ -677,6 +805,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           final e = entries[_side];
           if (e.id == 'flags') {
             if (_countries.isNotEmpty) _toggleCountry(_countries[_flagIndex.clamp(0, _countries.length - 1)]);
+          } else if (e.id == 'guide') {
+            _openGuide();
           } else if (e.id == 'more') {
             setState(() => _showAll = !_showAll);
             _scrollSide();
@@ -691,7 +821,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           return false;
         }
       case _Panel.channels:
-        final n = _strip.length;
+        final sport = _stripBouquet == 'sport';
+        final n = sport ? _sportEvents.length : _strip.length;
+        final before = _stripIndex;
         final row = _rowSize(context);
         if (k == LogicalKeyboardKey.arrowRight) {
           if (n > 0) setState(() => _stripIndex = (_stripIndex + 1).clamp(0, n - 1));
@@ -714,14 +846,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             setState(() => _panel = _Panel.bouquets);
           }
         } else if (_ok.contains(k)) {
-          if (n > 0) _openChannel(_strip[_stripIndex]);
+          if (n > 0) sport ? _openSportBouquet() : _openChannel(_strip[_stripIndex]);
         } else if (menu) {
-          if (n > 0) _toggleFavorite(_strip[_stripIndex]);
+          if (n > 0 && !sport) _toggleFavorite(_strip[_stripIndex]);
         } else if (back) {
           setState(() => _panel = _Panel.bouquets);
         } else {
           return false;
         }
+        if (_stripIndex != before && _panel == _Panel.channels) _selectionChanged();
     }
     return true;
   }
@@ -819,7 +952,64 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     );
   }
 
-  Widget _logo(String url, double size) {
+  Widget _sportTile(SportEvent e, int index, bool sel) {
+    final t = e.time;
+    final hh = t == null ? '' : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final live = t != null && DateTime.now().isAfter(t) && DateTime.now().isBefore(t.add(const Duration(hours: 2)));
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _stripIndex = index),
+      child: GestureDetector(
+        onTap: _openSportBouquet,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 176,
+          margin: const EdgeInsets.only(right: 12),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: sel ? Colors.white.withValues(alpha: 0.92) : Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(hh, style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.bold)),
+                  const Spacer(),
+                  if (live)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(6)),
+                      child: const Text('EN COURS', style: TextStyle(color: Colors.white, fontSize: 9)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Expanded(
+                child: Text(
+                  e.name,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+              ),
+              Text(
+                e.league,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: sel ? Colors.black54 : Colors.white54, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _logo(String url, double size, [String name = '']) {
+    // Pas de logo chez le fournisseur : celui d'iptv-org, s'il existe.
+    if (url.isEmpty && name.isNotEmpty) url = TvData.logoFor(LiveGrouping.clean(name)) ?? '';
     if (url.isEmpty) return Icon(Icons.live_tv, color: Colors.white54, size: size * 0.6);
     return CachedNetworkImage(
       imageUrl: url,
@@ -1005,7 +1195,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final v = _variantsOf(rep);
     return Positioned(
       left: 24 + _sideWidth(context) + 16,
-      bottom: 28 + 214 + 12,
+      bottom: 28 + 232 + 12,
       child: _glass(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -1060,16 +1250,18 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Widget _buildStrip(BuildContext context, Size size) {
     final left = 24 + _sideWidth(context) + 16;
     final row = _rowSize(context);
-    final n = _strip.length;
+    final sport = _stripBouquet == 'sport';
+    final n = sport ? _sportEvents.length : _strip.length;
     final rowIndex = n == 0 ? 0 : _stripIndex ~/ row;
     final rows = n == 0 ? 0 : (n - 1) ~/ row + 1;
     final start = rowIndex * row;
-    final items = _strip.skip(start).take(row).toList();
+    final items = sport ? const <LiveStream>[] : _strip.skip(start).take(row).toList();
+    final events = sport ? _sportEvents.skip(start).take(row).toList() : const <SportEvent>[];
     return Positioned(
       left: left,
       right: 24,
       bottom: 28,
-      height: 214,
+      height: 232,
       // PC : la molette passe d'une ligne de chaînes à l'autre.
       child: Listener(
         onPointerSignal: (ev) {
@@ -1121,22 +1313,40 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 child: _loadingStrip
                     ? const Center(child: CircularProgressIndicator())
                     : n == 0
-                        ? const Center(
+                        ? Center(
                             child: Text(
-                              'Aucune chaîne ici.\nMenu sur une chaîne : l\'ajouter aux favoris.',
+                              sport
+                                  ? 'Aucun match trouvé aujourd\'hui.'
+                                  : 'Aucune chaîne ici.\nMenu sur une chaîne : l\'ajouter aux favoris.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white60),
+                              style: const TextStyle(color: Colors.white60),
                             ),
                           )
                         : Row(
                             children: [
-                              for (var j = 0; j < items.length; j++)
-                                _channelTile(items[j], start + j, start + j == _stripIndex),
+                              if (sport)
+                                for (var j = 0; j < events.length; j++)
+                                  _sportTile(events[j], start + j, start + j == _stripIndex)
+                              else
+                                for (var j = 0; j < items.length; j++)
+                                  _channelTile(items[j], start + j, start + j == _stripIndex),
                             ],
                           ),
               ),
+              if (!sport && _selEpg != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '▶ $_selEpg',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
               Text(
-                _desktop
+                sport
+                    ? 'OK / clic : ouvrir les chaînes Sport  ·  données TheSportsDB'
+                    : _desktop
                     ? 'Clic : regarder  ·  clic droit : favori  ·  molette : autres chaînes'
                     : 'OK : regarder  ·  Menu : favori  ·  Retour : bouquets',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.45), fontSize: 11),
@@ -1240,7 +1450,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (fav) Icon(Icons.star, size: 14, color: sel ? Colors.orange : Colors.amber),
               ],
             ),
-            Expanded(child: Center(child: _logo(l.streamIcon, 58))),
+            Expanded(child: Center(child: _logo(l.streamIcon, 58, l.name))),
             if (qualities.length > 1)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -1293,7 +1503,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(width: 64, height: 64, child: _logo(l.streamIcon, 64)),
+                SizedBox(width: 64, height: 64, child: _logo(l.streamIcon, 64, l.name)),
                 const SizedBox(width: 16),
                 Flexible(
                   child: Column(
@@ -1305,7 +1515,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                       '${q.isEmpty ? '' : '  ·  $q'}',
                       style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
                     ),
-                    if (_epgNow != null) ...[
+                    if (_replayTitle != null)
+                      Text('Replay : $_replayTitle', style: const TextStyle(color: Colors.amberAccent)),
+                    if (_epgNow != null && _replayTitle == null) ...[
                       const SizedBox(height: 4),
                       Text(
                         'En ce moment : $_epgNow',
