@@ -121,6 +121,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     ConnectionGuard.lastPlaybackEnd = DateTime.now();
     WakelockPlus.disable();
     _remote?.cancel();
+    _errSub?.cancel();
+    _sizeSub?.cancel();
     _clock?.cancel();
     _bannerTimer?.cancel();
     _panelTimer?.cancel();
@@ -135,8 +137,33 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   // ---- Données ---------------------------------------------------------------
 
   String? _error;
+  String _status = 'Chargement des bouquets…';
+  bool _hasPicture = false;
+  StreamSubscription? _errSub;
+  StreamSubscription? _sizeSub;
+  int _attempt = 0;
+
+  /// Adresses à essayer pour une chaîne : celle de l'appli, puis les formats
+  /// Xtream habituels (certains fournisseurs n'acceptent que l'un d'eux).
+  List<String> _urls(LiveStream l) {
+    final p = AppState.currentPlaylist!;
+    var base = (p.url ?? '').trim();
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    final auth = '${p.username}/${p.password}';
+    return {
+      _item(l).url,
+      '$base/live/$auth/${l.streamId}.ts',
+      '$base/live/$auth/${l.streamId}.m3u8',
+    }.toList();
+  }
 
   Future<void> _init() async {
+    _errSub = _player.stream.error.listen((e) => _onPlayError('$e'));
+    _sizeSub = _player.stream.width.listen((w) {
+      if ((w ?? 0) > 0 && !_hasPicture && mounted) setState(() => _hasPicture = true);
+    });
     try {
       final repo = AppState.xtreamCodeRepository;
       if (repo == null) {
@@ -166,9 +193,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       } catch (_) {}
       if (!mounted) return;
       if (last == null) {
+        setState(() => _status = 'Choisis une chaîne dans les bouquets.');
         _openBouquets();
         return;
       }
+      setState(() => _status = 'Lancement de « ${last!.name} »…');
       if (!widget.embedded && !await ConnectionGuard.confirm(context)) {
         if (mounted) Navigator.of(context).maybePop();
         return;
@@ -247,11 +276,41 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       _playingList = list;
     });
     _flashBanner();
-    try {
-      await _player.open(Media(_item(l).url), play: true);
-    } catch (_) {}
+    _attempt = 0;
+    _hasPicture = false;
+    _status = 'Lancement de « ${l.name} »…';
+    await _openUrl(l);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(LiveTvScreen._kLast, json.encode({'id': l.streamId, 'bouquet': bouquet}));
+  }
+
+  Future<void> _openUrl(LiveStream l) async {
+    final urls = _urls(l);
+    final url = urls[_attempt.clamp(0, urls.length - 1)];
+    try {
+      await _player.open(Media(url), play: true);
+    } catch (e) {
+      _onPlayError('$e');
+    }
+    // Pas d'image après 12 s : on essaie l'adresse suivante.
+    final attempt = _attempt;
+    Future.delayed(const Duration(seconds: 12), () {
+      if (!mounted || _hasPicture || _playing?.streamId != l.streamId || _attempt != attempt) return;
+      _onPlayError('aucune image reçue');
+    });
+  }
+
+  void _onPlayError(String e) {
+    final l = _playing;
+    if (l == null || !mounted || _hasPicture) return;
+    final urls = _urls(l);
+    if (_attempt + 1 < urls.length) {
+      _attempt++;
+      setState(() => _status = 'Nouvel essai (${_attempt + 1}/${urls.length}) pour « ${l.name} »…');
+      _openUrl(l);
+    } else {
+      setState(() => _status = 'La chaîne « ${l.name} » ne répond pas ($e).\nChoisis-en une autre avec OK / clic.');
+    }
   }
 
   void _zap(int delta) {
@@ -961,8 +1020,18 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                       child: Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                     ),
                   )
-                else if (_playing == null && _panel == _Panel.none)
-                  const Center(child: CircularProgressIndicator()),
+                else if (!_hasPicture && _panel == _Panel.none)
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!_status.contains('ne répond pas') && !_status.startsWith('Choisis'))
+                          const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text(_status, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                      ],
+                    ),
+                  ),
                 _buildBanner(size),
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),
