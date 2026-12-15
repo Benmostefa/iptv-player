@@ -6,6 +6,7 @@ import 'package:another_iptv_player/services/discovery_service.dart';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
