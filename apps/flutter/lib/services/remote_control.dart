@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/kids_mode.dart';
 import 'package:another_iptv_player/services/remote_data.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
@@ -195,6 +196,11 @@ class RemoteControlServer {
       _playLive(m['live'] as String);
       return;
     }
+    if (m['kids'] != null) {
+      KidsMode.toggle();
+      _pokeState();
+      return;
+    }
     if (m['open'] == 'coverflow') {
       appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
       if (!CoverFlowScreen.isOpen) {
@@ -325,11 +331,12 @@ class RemoteControlServer {
   static String? _lastState;
 
   static Map<String, dynamic> _state() {
+    final kids = {'kids': KidsMode.enabled.value};
     for (final f in stateProviders.reversed) {
       final s = f();
-      if (s != null) return s;
+      if (s != null) return {...s, ...kids};
     }
-    return const {'player': false};
+    return {'player': false, ...kids};
   }
 
   static void _pokeState() {
@@ -483,6 +490,13 @@ class RemoteControlClient {
   static void live(String streamId) {
     HapticFeedback.mediumImpact();
     _send({'live': streamId});
+  }
+
+  /// Floute / défloute les affiches (mode enfants) sur la télé / le PC.
+  static void kids() {
+    HapticFeedback.mediumImpact();
+    state.value = {...state.value, 'kids': state.value['kids'] != true};
+    _send({'kids': 'toggle'});
   }
 
   /// Ouvre le Cover Flow (affiches en grand) sur la télé / le PC.

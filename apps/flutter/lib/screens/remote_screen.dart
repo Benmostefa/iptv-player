@@ -374,7 +374,39 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   _shortcut(Icons.tv_outlined, 'Séries', 3),
                   _shortcut(Icons.live_tv, 'TV', 1),
                   _shortcut(Icons.favorite_border, 'Favoris', 0),
-                  _shortcut(Icons.view_carousel_outlined, 'Affiches', -1),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  // Mode enfants : affiches -10 ans et horreur floutées.
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Material(
+                        color: st['kids'] == true ? Colors.amber.withValues(alpha: 0.25) : _panel,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: RemoteControlClient.kids,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(st['kids'] == true ? Icons.visibility_off : Icons.visibility,
+                                    color: st['kids'] == true ? Colors.amber : Colors.white, size: 20),
+                                const SizedBox(width: 8),
+                                Text(st['kids'] == true ? 'Affiches floutées' : 'Flouter les affiches',
+                                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  _shortcut(Icons.view_carousel_outlined, 'Cover Flow', -1),
                 ],
               ),
               const SizedBox(height: 14),
