@@ -1,6 +1,7 @@
 import 'package:another_iptv_player/l10n/localization_extension.dart';
 import 'package:another_iptv_player/screens/xtream-codes/xtream_code_data_loader_screen.dart';
 import 'package:another_iptv_player/services/provider_directory.dart';
+import 'package:another_iptv_player/widgets/subscription_account_card.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../controllers/playlist_controller.dart';
@@ -28,6 +29,13 @@ class NewXtreamCodePlaylistScreenState
   bool _obscurePassword = true;
   bool _isFormValid = false;
 
+  /// Service choisi (fournisseur déjà utilisé, ex. « kdmax »), ou null = autre.
+  KnownProvider? _service;
+  bool _advanced = false;
+  bool _checking = false;
+  int _attempt = 0;
+  String? _checkError;
+
   @override
   void initState() {
     super.initState();
@@ -35,6 +43,49 @@ class NewXtreamCodePlaylistScreenState
     _urlController.addListener(_validateForm);
     _usernameController.addListener(_validateForm);
     _passwordController.addListener(_validateForm);
+    _known.then((list) {
+      if (!mounted) return;
+      if (list.isEmpty) {
+        setState(() => _advanced = true); // aucun service connu : adresse à saisir
+      } else {
+        _selectService(list.first);
+      }
+    });
+  }
+
+  void _selectService(KnownProvider? k) {
+    setState(() {
+      _service = k;
+      if (k != null) {
+        _urlController.text = k.url;
+        _nameController.text = k.name;
+      } else {
+        _urlController.clear();
+        _advanced = true;
+      }
+    });
+  }
+
+  Widget _buildServiceField(List<KnownProvider> list, ColorScheme colorScheme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Service', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: colorScheme.onSurface)),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: _service?.url ?? '',
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.dns),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          items: [
+            for (final k in list) DropdownMenuItem(value: k.url, child: Text(k.name)),
+            const DropdownMenuItem(value: '', child: Text('Autre fournisseur…')),
+          ],
+          onChanged: (v) => _selectService(list.where((k) => k.url == v).firstOrNull),
+        ),
+      ],
+    );
   }
 
   @override
@@ -74,37 +125,49 @@ class NewXtreamCodePlaylistScreenState
                 children: [
                   _buildHeader(colorScheme),
                   SizedBox(height: 32),
-                  _buildPlaylistNameField(colorScheme),
-                  SizedBox(height: 20),
                   FutureBuilder<List<KnownProvider>>(
                     future: _known,
                     builder: (context, snap) {
                       final list = snap.data ?? const <KnownProvider>[];
                       if (list.isEmpty) return const SizedBox.shrink();
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final k in list)
-                              ActionChip(
-                                avatar: const Icon(Icons.dns, size: 18),
-                                label: Text(k.name),
-                                onPressed: () => _urlController.text = k.url,
-                              ),
-                          ],
-                        ),
+                        padding: const EdgeInsets.only(bottom: 20),
+                        child: _buildServiceField(list, colorScheme),
                       );
                     },
                   ),
-                  _buildUrlField(colorScheme),
-                  SizedBox(height: 20),
                   _buildUsernameField(colorScheme),
                   SizedBox(height: 20),
                   _buildPasswordField(colorScheme),
-                  SizedBox(height: 32),
+                  SizedBox(height: 12),
+                  // Réglages avancés : nom de l'abonnement et adresse du serveur.
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _advanced = !_advanced),
+                      icon: Icon(_advanced ? Icons.expand_less : Icons.tune),
+                      label: Text(_advanced ? 'Masquer les réglages avancés' : 'Avancé'),
+                    ),
+                  ),
+                  if (_advanced) ...[
+                    SizedBox(height: 8),
+                    _buildPlaylistNameField(colorScheme),
+                    SizedBox(height: 20),
+                    _buildUrlField(colorScheme),
+                  ],
+                  SizedBox(height: 24),
                   _buildSaveButton(controller, colorScheme),
+                  if (_checking && _attempt > 1) ...[
+                    SizedBox(height: 16),
+                    Text(
+                      'Le fournisseur ne répond pas encore… nouvelle tentative $_attempt / 4',
+                      style: const TextStyle(color: Colors.orange),
+                    ),
+                  ],
+                  if (_checkError != null) ...[
+                    SizedBox(height: 20),
+                    _buildErrorCard(_checkError!, colorScheme),
+                  ],
                   if (controller.error != null) ...[
                     SizedBox(height: 20),
                     _buildErrorCard(controller.error!, colorScheme),
@@ -353,7 +416,7 @@ class NewXtreamCodePlaylistScreenState
     return SizedBox(
       height: 56,
       child: ElevatedButton(
-        onPressed: controller.isLoading
+        onPressed: controller.isLoading || _checking
             ? null
             : (_isFormValid ? _savePlaylist : null),
         style: ElevatedButton.styleFrom(
@@ -365,7 +428,7 @@ class NewXtreamCodePlaylistScreenState
           ),
           elevation: controller.isLoading ? 0 : 2,
         ),
-        child: controller.isLoading
+        child: controller.isLoading || _checking
             ? Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -487,6 +550,29 @@ class NewXtreamCodePlaylistScreenState
 
       controller.clearError();
 
+      // Vérification avec plusieurs essais (le premier échoue souvent chez
+      // certains fournisseurs) et sans cache.
+      setState(() {
+        _checking = true;
+        _attempt = 1;
+        _checkError = null;
+      });
+      final status = await checkXtreamAccount(
+        _urlController.text.trim(),
+        _usernameController.text.trim(),
+        _passwordController.text.trim(),
+        attempts: 4,
+        onAttempt: (i) {
+          if (mounted) setState(() => _attempt = i);
+        },
+      );
+      if (!mounted) return;
+      setState(() => _checking = false);
+      if (!status.ok) {
+        setState(() => _checkError = status.offline ? status.error : '${status.error}\n\n$activationHint');
+        return;
+      }
+
       final repository = IptvRepository(
         ApiConfig(
           baseUrl: _urlController.text.trim(),
@@ -512,7 +598,10 @@ class NewXtreamCodePlaylistScreenState
       );
 
       if (playlist != null) {
-        await ProviderDirectory.remember('', _urlController.text.trim());
+        await ProviderDirectory.remember(
+          _service?.name ?? (_nameController.text.trim() == 'Playlist-1' ? '' : _nameController.text.trim()),
+          _urlController.text.trim(),
+        );
         if (!mounted) return;
         Navigator.pushReplacement(
           context,

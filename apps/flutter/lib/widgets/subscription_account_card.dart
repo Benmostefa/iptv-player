@@ -41,16 +41,28 @@ String _cleanUrl(String url) {
 
 /// Interroge le fournisseur (player_api.php) sans rien enregistrer.
 /// Si le serveur ne répond pas, on réessaie une fois.
+/// [attempts] : certains fournisseurs (kdmax…) refusent souvent la première
+/// demande juste après un renouvellement ; on réessaie tout seul.
 Future<XtreamAccountStatus> checkXtreamAccount(
   String url,
   String username,
-  String password,
-) async {
-  final first = await _checkOnce(url, username, password);
-  if (!first.offline) return first;
-  await Future.delayed(const Duration(seconds: 3));
-  return _checkOnce(url, username, password);
+  String password, {
+  int attempts = 2,
+  void Function(int attempt)? onAttempt,
+}) async {
+  var last = await _checkOnce(url, username, password);
+  for (var i = 2; i <= attempts && !last.ok; i++) {
+    await Future.delayed(Duration(seconds: 2 * (i - 1)));
+    onAttempt?.call(i);
+    last = await _checkOnce(url, username, password);
+  }
+  return last;
 }
+
+/// Ajouté au message quand le code est refusé.
+const activationHint =
+    'Si ton fournisseur t\'a donné un code d\'activation, valide-le d\'abord dans '
+    'son application (ex. kdmax), puis entre ici l\'identifiant et le mot de passe.';
 
 Future<XtreamAccountStatus> _checkOnce(
   String url,
@@ -58,10 +70,18 @@ Future<XtreamAccountStatus> _checkOnce(
   String password,
 ) async {
   try {
+    // Paramètre « _ » et en-têtes : jamais de réponse gardée en cache.
     final uri = Uri.parse('${_cleanUrl(url)}/player_api.php').replace(
-      queryParameters: {'username': username, 'password': password},
+      queryParameters: {
+        'username': username,
+        'password': password,
+        '_': '${DateTime.now().millisecondsSinceEpoch}',
+      },
     );
-    final res = await http.get(uri).timeout(const Duration(seconds: 20));
+    final res = await http.get(uri, headers: const {
+      'Cache-Control': 'no-cache',
+      'Pragma': 'no-cache',
+    }).timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) {
       return XtreamAccountStatus(
         ok: false,
@@ -149,6 +169,7 @@ class _RenewDialogState extends State<_RenewDialog> {
   final _pass = TextEditingController();
   late final TextEditingController _url;
   bool _checking = false;
+  int _attempt = 0;
   bool _showServer = false;
   String? _error;
 
@@ -194,12 +215,15 @@ class _RenewDialogState extends State<_RenewDialog> {
       _error = null;
     });
 
-    final status = await checkXtreamAccount(url, user, pass);
+    final status = await checkXtreamAccount(url, user, pass, attempts: 4, onAttempt: (i) {
+      if (mounted) setState(() => _attempt = i);
+    });
     if (!mounted) return;
     if (!status.ok) {
       setState(() {
         _checking = false;
-        _error = status.error;
+        _attempt = 0;
+        _error = status.offline ? status.error : '${status.error}\n\n$activationHint';
       });
       return;
     }
@@ -275,6 +299,11 @@ class _RenewDialogState extends State<_RenewDialog> {
                 onPressed: () => setState(() => _showServer = true),
                 child: const Text('Le serveur a changé aussi ?'),
               ),
+            if (_checking && _attempt > 1) ...[
+              const SizedBox(height: 8),
+              Text('Le fournisseur ne répond pas encore… nouvelle tentative $_attempt / 4',
+                  style: const TextStyle(color: Colors.orange)),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
