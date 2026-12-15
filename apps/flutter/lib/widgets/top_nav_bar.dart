@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/screens/cover_flow_screen.dart';
 import 'package:another_iptv_player/widgets/sync_dialog.dart';
 import 'package:another_iptv_player/screens/remote_screen.dart';
 import 'package:another_iptv_player/widgets/clock_weather.dart';
@@ -96,6 +97,14 @@ class TopNavBar extends StatelessWidget {
                 tooltip: 'Actualiser (recharger les films, séries et chaînes)',
                 icon: const Icon(Icons.refresh),
                 onPressed: onRefresh,
+              ),
+              IconButton(
+                tooltip: 'Affiches en grand (Cover Flow)',
+                icon: const Icon(Icons.view_carousel_outlined),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const CoverFlowScreen()),
+                ),
               ),
               IconButton(
                 tooltip: 'Synchroniser les favoris avec le téléphone / la télé',

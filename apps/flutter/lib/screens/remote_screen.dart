@@ -309,7 +309,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
             borderRadius: BorderRadius.circular(14),
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: () => RemoteControlClient.tab(tab),
+              onTap: () => tab < 0 ? RemoteControlClient.coverFlow() : RemoteControlClient.tab(tab),
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
                 child: Column(
@@ -367,13 +367,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              // Raccourcis : Films, Séries, TV, Favoris.
+              // Raccourcis : Films, Séries, TV, Favoris, Cover Flow.
               Row(
                 children: [
                   _shortcut(Icons.movie_outlined, 'Films', 2),
                   _shortcut(Icons.tv_outlined, 'Séries', 3),
                   _shortcut(Icons.live_tv, 'TV', 1),
                   _shortcut(Icons.favorite_border, 'Favoris', 0),
+                  _shortcut(Icons.view_carousel_outlined, 'Affiches', -1),
                 ],
               ),
               const SizedBox(height: 14),

@@ -14,6 +14,7 @@ import 'package:another_iptv_player/repositories/favorites_repository.dart';
 import 'package:another_iptv_player/utils/navigate_by_content_type.dart';
 import 'package:another_iptv_player/widgets/watch_history/favorites_section.dart';
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
+import 'package:another_iptv_player/screens/cover_flow_screen.dart';
 import 'package:another_iptv_player/models/content_type.dart' as model;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -194,6 +195,13 @@ class RemoteControlServer {
       _playLive(m['live'] as String);
       return;
     }
+    if (m['open'] == 'coverflow') {
+      appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+      if (!CoverFlowScreen.isOpen) {
+        appNavigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => const CoverFlowScreen()));
+      }
+      return;
+    }
     if (m['tab'] is num) {
       _goTab((m['tab'] as num).toInt());
       return;
@@ -228,6 +236,11 @@ class RemoteControlServer {
     if (key == null) return;
     if (key == 'home') {
       _goTab(2); // l'accueil : Films
+      return;
+    }
+    // Cover Flow affiché : ◀ ▶ défilent, ▲ ▼ changent de liste, OK ouvre.
+    if (CoverFlowScreen.isOpen) {
+      EventBus().emit('remote_coverflow', key);
       return;
     }
     // TV en direct affichée : elle gère toutes les touches (bouquets, chaînes).
@@ -470,6 +483,12 @@ class RemoteControlClient {
   static void live(String streamId) {
     HapticFeedback.mediumImpact();
     _send({'live': streamId});
+  }
+
+  /// Ouvre le Cover Flow (affiches en grand) sur la télé / le PC.
+  static void coverFlow() {
+    HapticFeedback.mediumImpact();
+    _send({'open': 'coverflow'});
   }
 
   /// Onglet de l'appli : 0 favoris, 1 TV, 2 films, 3 séries.
