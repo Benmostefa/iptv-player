@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:another_iptv_player/services/event_bus.dart';
+import 'package:another_iptv_player/services/remote_control.dart';
 import 'package:another_iptv_player/widgets/playback_extras_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,8 +24,10 @@ class TvPlayerKeys extends StatefulWidget {
   final bool keys;
 
   /// Lecteur ouvert : la télécommande du téléphone lui envoie ses touches.
-  static int _open = 0;
-  static bool get isOpen => _open > 0;
+  static final Set<_TvPlayerKeysState> _states = {};
+
+  /// Lecteur affiché à l'écran (pas caché sous une autre page).
+  static bool get isOpen => _states.any((s) => s._onScreen);
 
   const TvPlayerKeys({
     this.keys = true,
@@ -52,14 +55,16 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
   void initState() {
     super.initState();
     // Commandes venues de la télécommande du téléphone.
-    TvPlayerKeys._open++;
+    TvPlayerKeys._states.add(this);
+    RemoteControlServer.stateProviders.add(_remoteState);
     _remote = EventBus().on<String>('remote_player').listen(_onRemote);
     if (widget.keys) WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
   @override
   void dispose() {
-    TvPlayerKeys._open--;
+    TvPlayerKeys._states.remove(this);
+    RemoteControlServer.stateProviders.remove(_remoteState);
     _hide?.cancel();
     _remote?.cancel();
     _focus.dispose();
@@ -99,7 +104,25 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
     if (v > 0) _beforeMute = null;
   }
 
+  bool get _onScreen => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  Map<String, dynamic>? _remoteState() {
+    if (!_onScreen) return null;
+    final vol = widget.player.state.volume.round();
+    return {
+      'player': true,
+      'live': widget.isLive,
+      'playing': widget.player.state.playing,
+      'volume': vol,
+      'muted': vol == 0,
+      'title': widget.title(),
+      'fav': false,
+      'canFav': false,
+    };
+  }
+
   void _onRemote(String cmd) {
+    if (!_onScreen) return;
     _showVolume = cmd.startsWith('vol') || cmd == 'mute';
     switch (cmd) {
       case 'vol+':

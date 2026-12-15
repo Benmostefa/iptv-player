@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/services/event_bus.dart';
+import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
@@ -54,6 +56,7 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
   int? _hoveredIndex;
   final ScrollController _scrollController = ScrollController();
   AppLifecycleListener? _life;
+  StreamSubscription<int>? _remoteTab;
 
   @override
   void initState() {
@@ -65,6 +68,17 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     Future.delayed(const Duration(seconds: 4), SyncService.autoSync);
     _life = AppLifecycleListener(onResume: SyncService.autoSync);
     SyncService.changed.addListener(_onSynced);
+    // Raccourcis de la télécommande du téléphone (Films, Séries, TV, Favoris, Accueil).
+    _remoteTab = EventBus().on<int>('remote_tab').listen((i) {
+      if (!mounted) return;
+      if (i == 1 && TvMode.isTv) {
+        if (!LiveTvScreen.isOpen) {
+          Navigator.push(context, MaterialPageRoute(builder: (_) => const LiveTvScreen()));
+        }
+        return;
+      }
+      _controller.onNavigationTap(i);
+    });
     // Mémorise le fournisseur (pour le choisir sans retaper le lien).
     if (widget.playlist.url != null) ProviderDirectory.rememberIfNew(widget.playlist.url!);
     // « Qui regarde ? » au lancement, s'il y a plusieurs profils.
@@ -95,6 +109,7 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
   @override
   void dispose() {
     SyncService.changed.removeListener(_onSynced);
+    _remoteTab?.cancel();
     _life?.dispose();
     _controller.dispose();
     super.dispose();

@@ -264,20 +264,25 @@ class _RemoteScreenState extends State<RemoteScreen> {
         Expanded(
           child: IndexedStack(
             index: _tab,
-            children: [_remotePad(), _channels(), _keyboard()],
+            children: [_remotePad(), _channels(), _matchesTab(), _guideTab(), _keyboard()],
           ),
         ),
         NavigationBar(
           backgroundColor: const Color(0xFF15181F),
           indicatorColor: _purple.withValues(alpha: 0.35),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           selectedIndex: _tab,
           onDestinationSelected: (i) {
             setState(() => _tab = i);
             if (i == 1) RemoteControlClient.requestFavorites();
+            if (i == 2) RemoteControlClient.requestMatches();
+            if (i == 3) RemoteControlClient.requestGuide();
           },
           destinations: const [
             NavigationDestination(icon: Icon(Icons.settings_remote), label: 'Télécommande'),
-            NavigationDestination(icon: Icon(Icons.live_tv), label: 'Favoris'),
+            NavigationDestination(icon: Icon(Icons.star), label: 'Favoris'),
+            NavigationDestination(icon: Icon(Icons.sports_soccer), label: 'Matchs'),
+            NavigationDestination(icon: Icon(Icons.event_note), label: 'Programme'),
             NavigationDestination(icon: Icon(Icons.keyboard), label: 'Clavier'),
           ],
         ),
@@ -285,80 +290,437 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 
+  /// Bouton avec une petite légende dessous (pour savoir à quoi il sert).
+  Widget _labeled(Widget button, String label) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button,
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+        ],
+      );
+
+  /// Raccourcis vers les pages de l'appli sur la télé / le PC.
+  Widget _shortcut(IconData icon, String label, int tab) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Material(
+            color: _panel,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => RemoteControlClient.tab(tab),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Column(
+                  children: [
+                    Icon(icon, color: Colors.white, size: 22),
+                    const SizedBox(height: 4),
+                    Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
   Widget _remotePad() {
     const k = RemoteControlClient.key;
     const p = RemoteControlClient.player;
-    return LayoutBuilder(builder: (context, c) {
-      final cross = (c.maxWidth - 2 * 64 - 48).clamp(180.0, 280.0);
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
-            decoration: BoxDecoration(color: const Color(0xFF1B5E20), borderRadius: BorderRadius.circular(24)),
-            child: Row(
-              children: [
-                const Icon(Icons.check_circle, color: Colors.white, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Connecté à ${RemoteControlClient.connected.value?.name ?? ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+    return ValueListenableBuilder<Map<String, dynamic>>(
+      valueListenable: RemoteControlClient.state,
+      builder: (context, st, _) {
+        final playing = st['playing'] == true;
+        final muted = st['muted'] == true;
+        final vol = (st['volume'] as num?)?.toInt() ?? 100;
+        final live = st['live'] == true;
+        final fav = st['fav'] == true;
+        final canFav = st['canFav'] == true;
+        final title = '${st['title'] ?? ''}';
+        // Mise à jour immédiate de l'icône (la télé confirme juste après).
+        void optimistic(Map<String, dynamic> change) =>
+            RemoteControlClient.state.value = {...RemoteControlClient.state.value, ...change};
+        return LayoutBuilder(builder: (context, c) {
+          final cross = (c.maxWidth - 2 * 64 - 48).clamp(180.0, 280.0);
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
+                decoration: BoxDecoration(color: const Color(0xFF1B5E20), borderRadius: BorderRadius.circular(24)),
+                child: Row(
+                  children: [
+                    const Icon(Icons.check_circle, color: Colors.white, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title.isNotEmpty
+                            ? '${RemoteControlClient.connected.value?.name ?? ''} · $title'
+                            : 'Connecté à ${RemoteControlClient.connected.value?.name ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Raccourcis : Films, Séries, TV, Favoris.
+              Row(
+                children: [
+                  _shortcut(Icons.movie_outlined, 'Films', 2),
+                  _shortcut(Icons.tv_outlined, 'Séries', 3),
+                  _shortcut(Icons.live_tv, 'TV', 1),
+                  _shortcut(Icons.favorite_border, 'Favoris', 0),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _labeled(_btn(Icons.arrow_back, () => k('back'), tip: 'Retour', size: 60, color: _purple), 'Retour'),
+                  _labeled(_btn(Icons.home_outlined, () => k('home'), tip: 'Accueil', size: 60, color: _purple), 'Accueil'),
+                  _labeled(_btn(Icons.more_horiz, () => k('menu'), tip: 'Menu', size: 60, color: _purple), 'Menu'),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _rocker('VOL', Icons.add, Icons.remove, () {
+                    optimistic({'volume': (vol + 10).clamp(0, 100), 'muted': false});
+                    p('vol+');
+                  }, () {
+                    final v = (vol - 10).clamp(0, 100);
+                    optimistic({'volume': v, 'muted': v == 0});
+                    p('vol-');
+                  }, cross),
+                  _cross(cross),
+                  _rocker('CH', Icons.keyboard_arrow_up, Icons.keyboard_arrow_down, () => p('ch+'), () => p('ch-'), cross),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // Niveau du volume de la télé / du PC.
+              Row(
+                children: [
+                  Icon(muted ? Icons.volume_off : Icons.volume_up, color: muted ? Colors.redAccent : Colors.white70, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: muted ? 0 : vol / 100,
+                        minHeight: 8,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation(_purple),
+                      ),
+                    ),
                   ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 44,
+                    child: Text(muted ? 'Muet' : '$vol',
+                        textAlign: TextAlign.right, style: const TextStyle(color: Colors.white70)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _labeled(
+                    _btn(muted ? Icons.volume_off : Icons.volume_up, () {
+                      optimistic({'muted': !muted, 'volume': muted ? 100 : 0});
+                      p('mute');
+                    }, tip: muted ? 'Remettre le son' : 'Couper le son', iconColor: muted ? Colors.redAccent : Colors.white),
+                    muted ? 'Son' : 'Muet',
+                  ),
+                  if (!live) _labeled(_btn(Icons.replay_10, () => p('rewind'), tip: 'Reculer 10 s'), '−10 s'),
+                  _labeled(
+                    _btn(playing ? Icons.pause : Icons.play_arrow, () {
+                      optimistic({'playing': !playing});
+                      p('playpause');
+                    }, tip: playing ? 'Pause' : 'Lecture', size: 64, color: _purple),
+                    playing ? 'Pause' : 'Lecture',
+                  ),
+                  if (!live) _labeled(_btn(Icons.forward_30, () => p('forward'), tip: 'Avancer 30 s'), '+30 s'),
+                  if (canFav || live)
+                    _labeled(
+                      _btn(fav ? Icons.star : Icons.star_border, () {
+                        optimistic({'fav': !fav});
+                        p('fav');
+                      }, tip: 'Chaîne en favori', iconColor: fav ? Colors.amber : Colors.white),
+                      'Favori',
+                    ),
+                  _labeled(_btn(Icons.subtitles_outlined, () => p('tracks'), tip: 'Langue et sous-titres'), 'Langue'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => p('previous'),
+                    icon: const Icon(Icons.skip_previous, color: Colors.white70),
+                    label: Text(live ? 'Chaîne préc.' : 'Précédent', style: const TextStyle(color: Colors.white70)),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => p('next'),
+                    icon: const Icon(Icons.skip_next, color: Colors.white70),
+                    label: Text(live ? 'Chaîne suiv.' : 'Suivant', style: const TextStyle(color: Colors.white70)),
+                  ),
+                ],
+              ),
+            ],
+          );
+        });
+      },
+    );
+  }
+
+  String _hm(String? iso) {
+    final d = DateTime.tryParse(iso ?? '')?.toLocal();
+    if (d == null) return '--:--';
+    return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _netImage(String url, double size, IconData fallback) {
+    if (url.isEmpty) return Icon(fallback, color: Colors.white38, size: size * 0.7);
+    return Image.network(url, width: size, height: size, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => Icon(fallback, color: Colors.white38, size: size * 0.7));
+  }
+
+  void _launch(String id, String name) {
+    RemoteControlClient.live(id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('« $name » sur la télé'), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  /// Matchs : aujourd'hui (en direct, à venir, terminés) puis la semaine.
+  Widget _matchesTab() {
+    return ValueListenableBuilder<List<Map<String, dynamic>>?>(
+      valueListenable: RemoteControlClient.matches,
+      builder: (context, list, _) {
+        if (list == null) {
+          return const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 12),
+              Text('Recherche des matchs et des chaînes…', style: TextStyle(color: Colors.white60)),
+            ]),
+          );
+        }
+        if (list.isEmpty) {
+          return const Center(child: Text('Aucun match trouvé.', style: TextStyle(color: Colors.white60)));
+        }
+        final sections = <(String, List<Map<String, dynamic>>)>[
+          ('En direct', list.where((m) => m['today'] == true && m['live'] == true).toList()),
+          ('Prochainement', list.where((m) => m['today'] == true && m['live'] != true && m['finished'] != true).toList()),
+          ('Terminés', list.where((m) => m['today'] == true && m['finished'] == true).toList()),
+          ('Les jours suivants', list.where((m) => m['today'] != true).toList()),
+        ];
+        return RefreshIndicator(
+          onRefresh: () async => RemoteControlClient.requestMatches(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+            children: [
+              for (final (name, items) in sections)
+                if (items.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+                    child: Text(name,
+                        style: TextStyle(
+                            color: name == 'En direct' ? Colors.redAccent : Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                  for (final m in items) _matchRow(m),
+                ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _matchRow(Map<String, dynamic> m) {
+    final live = m['live'] == true;
+    final done = m['finished'] == true;
+    final today = m['today'] == true;
+    final channels = [for (final c in (m['channels'] as List? ?? const [])) if (c is Map) Map<String, dynamic>.from(c)];
+    final score = (live || done) ? '${m['homeScore'] ?? 0} - ${m['awayScore'] ?? 0}' : '0 - 0';
+    final d = DateTime.tryParse('${m['time']}')?.toLocal();
+    const days = ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'];
+    final when = !today && d != null ? '${days[d.weekday - 1]} ${_hm(m['time'] as String?)}' : _hm(m['time'] as String?);
+    Widget team(String name, String badge, TextAlign align) => Expanded(
+          child: Column(children: [
+            _netImage(badge.isEmpty ? '' : '$badge/tiny', 34, Icons.shield_outlined),
+            const SizedBox(height: 4),
+            Text(name, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ]),
+        );
+    return Card(
+      color: _panel,
+      margin: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _matchChannels(m, channels),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              Text('${m['league'] ?? ''}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  team('${m['home']}', '${m['homeBadge'] ?? ''}', TextAlign.center),
+                  Column(children: [
+                    Text(score,
+                        style: TextStyle(
+                            color: live ? Colors.redAccent : Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 2),
+                    Text(
+                      live ? 'EN DIRECT' : (done ? 'Terminé' : '$when → ${_hm(m['end'] as String?)}'),
+                      style: TextStyle(color: live ? Colors.redAccent : Colors.white54, fontSize: 11),
+                    ),
+                  ]),
+                  team('${m['away']}', '${m['awayBadge'] ?? ''}', TextAlign.center),
+                ],
+              ),
+              if (channels.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.live_tv, color: _purple, size: 16),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        '${channels.first['name']}${channels.length > 1 ? '  +${channels.length - 1}' : ''}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ],
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _matchChannels(Map<String, dynamic> m, List<Map<String, dynamic>> channels) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF15181F),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text('${m['home']} – ${m['away']}',
+                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
             ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _btn(Icons.arrow_back, () => k('back'), tip: 'Retour', size: 60, color: _purple),
-              _btn(Icons.home_outlined, () => k('home'), tip: 'Accueil', size: 60, color: _purple),
-              _btn(Icons.more_horiz, () => k('menu'), tip: 'Menu', size: 60, color: _purple),
-            ],
-          ),
-          const SizedBox(height: 22),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _rocker('VOL', Icons.add, Icons.remove, () => p('vol+'), () => p('vol-'), cross),
-              _cross(cross),
-              _rocker('CH', Icons.keyboard_arrow_up, Icons.keyboard_arrow_down, () => p('ch+'), () => p('ch-'), cross),
-            ],
-          ),
-          const SizedBox(height: 22),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _btn(Icons.volume_off, () => p('mute'), tip: 'Couper le son'),
-              _btn(Icons.replay_10, () => p('rewind'), tip: 'Reculer 10 s'),
-              _btn(Icons.play_arrow, () => p('playpause'), tip: 'Lecture / pause', size: 64, color: _purple),
-              _btn(Icons.forward_30, () => p('forward'), tip: 'Avancer 30 s'),
-              _btn(Icons.subtitles_outlined, () => p('tracks'), tip: 'Langue et sous-titres'),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              TextButton.icon(
-                onPressed: () => p('previous'),
-                icon: const Icon(Icons.skip_previous, color: Colors.white70),
-                label: const Text('Précédent', style: TextStyle(color: Colors.white70)),
+            if (channels.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text(
+                  'Aucune chaîne trouvée dans le programme (il n\'est connu que le jour du match).',
+                  style: TextStyle(color: Colors.white60),
+                ),
               ),
-              TextButton.icon(
-                onPressed: () => p('next'),
-                icon: const Icon(Icons.skip_next, color: Colors.white70),
-                label: const Text('Suivant', style: TextStyle(color: Colors.white70)),
+            for (final c in channels)
+              ListTile(
+                leading: SizedBox(width: 44, child: _netImage('${c['logo'] ?? ''}', 40, Icons.live_tv)),
+                title: Text('${c['name']}', style: const TextStyle(color: Colors.white)),
+                trailing: const Icon(Icons.play_circle, color: _purple),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _launch('${c['id']}', '${c['name']}');
+                },
               ),
-            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Programme des chaînes favorites : en cours et à suivre.
+  Widget _guideTab() {
+    return ValueListenableBuilder<List<Map<String, dynamic>>?>(
+      valueListenable: RemoteControlClient.guide,
+      builder: (context, list, _) {
+        if (list == null) return const Center(child: CircularProgressIndicator());
+        if (list.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: Text('Ajoute des chaînes en favori pour voir leur programme ici.',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+            ),
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () async => RemoteControlClient.requestGuide(),
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+            itemCount: list.length,
+            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+            itemBuilder: (context, i) {
+              final c = list[i];
+              final now = c['now'] as Map?;
+              final next = c['next'] as Map?;
+              double progress = 0;
+              final s = DateTime.tryParse('${now?['start']}');
+              final e = DateTime.tryParse('${now?['end']}');
+              if (s != null && e != null && e.isAfter(s)) {
+                progress = (DateTime.now().difference(s).inSeconds / e.difference(s).inSeconds).clamp(0.0, 1.0);
+              }
+              return ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                leading: SizedBox(width: 52, child: _netImage('${c['logo'] ?? ''}', 46, Icons.live_tv)),
+                title: Text('${c['name']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (now != null) ...[
+                      Text('${_hm(now['start'] as String?)}  ${now['title']}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70)),
+                      const SizedBox(height: 4),
+                      LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 3,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation(_purple),
+                      ),
+                    ] else
+                      const Text('Pas de programme', style: TextStyle(color: Colors.white38)),
+                    if (next != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('Ensuite ${_hm(next['start'] as String?)}  ${next['title']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white38, fontSize: 12)),
+                      ),
+                  ],
+                ),
+                trailing: const Icon(Icons.play_circle, color: _purple),
+                onTap: () => _launch('${c['id']}', '${c['name']}'),
+              );
+            },
           ),
-        ],
-      );
-    });
+        );
+      },
+    );
   }
 
   Widget _channels() {
@@ -371,15 +733,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
             child: Padding(
               padding: EdgeInsets.all(32),
               child: Text(
-                'Aucun favori sur la télé.\nAjoute des chaînes en favori (cœur) pour les lancer d\'ici.',
+                'Aucune chaîne favorite.\nAjoute des chaînes en favori (bouton ★) pour les lancer d\'ici.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white60),
               ),
             ),
           );
         }
-        final live = favs.where((f) => f.type == 'liveStream').toList();
-        final other = favs.where((f) => f.type != 'liveStream').toList();
+        final live = favs;
         // Tuiles façon « Channels » : logo en grand sur un fond lumineux.
         const glows = [
           [Color(0xFF8E2DE2), Color(0xFF4A00E0)],
@@ -456,12 +817,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
           child: CustomScrollView(
             slivers: [
               if (live.isNotEmpty) ...[
-                title('Chaînes'),
+                title('Chaînes favorites'),
                 SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 12), sliver: grid(live)),
-              ],
-              if (other.isNotEmpty) ...[
-                title('Films et séries favoris'),
-                SliverPadding(padding: const EdgeInsets.symmetric(horizontal: 12), sliver: grid(other)),
               ],
               const SliverToBoxAdapter(child: SizedBox(height: 24)),
             ],

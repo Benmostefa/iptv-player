@@ -79,7 +79,7 @@ class MyApp extends StatelessWidget {
       darkTheme: AppThemes.darkTheme,
       themeMode: themeProvider.themeMode,
       navigatorKey: appNavigatorKey,
-      navigatorObservers: [MouseNavigationObserver.instance],
+      navigatorObservers: [MouseNavigationObserver.instance, RemoteRoutes.instance],
       // Boutons Retour / Avancer de la souris.
       // Télécommande : OK / Entrée / bouton A valident l'élément choisi.
       shortcuts: {

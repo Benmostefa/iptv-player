@@ -17,6 +17,7 @@ import 'package:another_iptv_player/screens/live_guide_screen.dart';
 import 'package:another_iptv_player/screens/matches_screen.dart';
 import 'package:another_iptv_player/services/weather_service.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/remote_control.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:http/http.dart' as http;
 import 'package:cached_network_image/cached_network_image.dart';
@@ -55,8 +56,10 @@ class LiveTvScreen extends StatefulWidget {
   final bool active;
   const LiveTvScreen({super.key, this.embedded = false, this.startFullscreen = false, this.active = true});
 
-  static int _open = 0;
-  static bool get isOpen => _open > 0;
+  static final Set<_LiveTvScreenState> _states = {};
+
+  /// TV en direct affichée à l'écran (onglet TV actif, rien par-dessus).
+  static bool get isOpen => _states.any((s) => s._onScreen);
 
   /// Plein écran dans la page TV : la barre du haut de l'appli se cache
   /// (même lecteur, donc pas de deuxième connexion chez le fournisseur).
@@ -197,7 +200,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   @override
   void initState() {
     super.initState();
-    LiveTvScreen._open++;
+    LiveTvScreen._states.add(this);
+    RemoteControlServer.stateProviders.add(_remoteState);
     WakelockPlus.enable();
     _remote = EventBus().on<String>('remote_player').listen(_onRemote);
     LiveTvScreen.remotePlay = playFromRemote;
@@ -260,7 +264,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   @override
   void dispose() {
-    LiveTvScreen._open--;
+    LiveTvScreen._states.remove(this);
+    RemoteControlServer.stateProviders.remove(_remoteState);
+    _volTimer?.cancel();
     TvData.logosReady.removeListener(_onLogos);
     WeatherService.current.removeListener(_onLogos);
     SyncService.changed.removeListener(_onSynced);
@@ -1095,6 +1101,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       }
       return true;
     }
+    // Menu une 2e fois : referme ce qui est ouvert.
+    if (menu && (_panel != _Panel.none || _info)) {
+      setState(() {
+        _panel = _Panel.none;
+        _info = _infoFocus = false;
+      });
+      return true;
+    }
     switch (_panel) {
       case _Panel.none:
         // Barre de la chaîne sélectionnée : ◀ ▶ qualité, OK applique.
@@ -1258,7 +1272,103 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   /// Télécommande du téléphone.
+  bool get _onScreen => mounted && widget.active && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  /// État envoyé à la télécommande du téléphone.
+  Map<String, dynamic>? _remoteState() {
+    if (!_onScreen) return null;
+    final l = _playing;
+    final vol = _player.state.volume.round();
+    return {
+      'player': true,
+      'live': true,
+      'playing': _player.state.playing,
+      'volume': vol,
+      'muted': vol == 0,
+      'title': l == null ? '' : LiveGrouping.clean(l.name),
+      'fav': l != null && _favorites.any((f) => _channelKey(f) == _channelKey(l)),
+      'canFav': l != null,
+    };
+  }
+
+  // ---- Volume (affiché à l'écran) ---------------------------------------------
+  bool _volShow = false;
+  Timer? _volTimer;
+  double? _beforeMute;
+
+  void _setVolume(double v) {
+    v = v.clamp(0.0, 100.0);
+    _player.setVolume(v);
+    if (v > 0) _beforeMute = null;
+    _flashVolume();
+  }
+
+  void _toggleMute() {
+    final before = _beforeMute;
+    if (before != null || _player.state.volume == 0) {
+      _player.setVolume(before ?? 100);
+      _beforeMute = null;
+    } else {
+      _beforeMute = _player.state.volume;
+      _player.setVolume(0);
+    }
+    _flashVolume();
+  }
+
+  void _flashVolume() {
+    _volTimer?.cancel();
+    setState(() => _volShow = true);
+    _volTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _volShow = false);
+    });
+  }
+
+  Widget _buildVolume() {
+    final v = _player.state.volume;
+    final muted = v == 0;
+    return Positioned(
+      right: 32,
+      top: 0,
+      bottom: 0,
+      child: Center(
+        child: _glass(
+          radius: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(muted ? Icons.volume_off : (v < 50 ? Icons.volume_down : Icons.volume_up),
+                    color: muted ? Colors.redAccent : Colors.white, size: 30),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: 10,
+                  height: 160,
+                  child: RotatedBox(
+                    quarterTurns: -1,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: v / 100,
+                        backgroundColor: Colors.white24,
+                        valueColor: const AlwaysStoppedAnimation(Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(muted ? 'Muet' : '${v.round()}',
+                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _onRemote(String cmd) {
+    if (!_onScreen) return;
     const map = {
       'up': LogicalKeyboardKey.arrowUp,
       'down': LogicalKeyboardKey.arrowDown,
@@ -1288,13 +1398,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       case 'playpause':
         _player.playOrPause();
       case 'vol+':
-        _player.setVolume((_player.state.volume + 10).clamp(0.0, 100.0));
+        _setVolume(_player.state.volume + 10);
       case 'vol-':
-        _player.setVolume((_player.state.volume - 10).clamp(0.0, 100.0));
+        _setVolume(_player.state.volume - 10);
       case 'mute':
-        _player.setVolume(_player.state.volume > 0 ? 0 : 100);
+        _toggleMute();
+      case 'fav':
+        final l = _playing;
+        if (l != null) _toggleFavorite(l);
     }
-    if (cmd.startsWith('vol') || cmd == 'mute') _flashBanner();
   }
 
   /// Favori lancé depuis le téléphone.
@@ -2406,6 +2518,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 if (_panel == _Panel.channels && _qualityFor != null) _buildQualityPicker(context),
                 if (_info && _panel != _Panel.channels && _playing != null) _buildInfoBar(context, size),
                 if (_desktop) _buildMouseBar(),
+                if (_volShow) _buildVolume(),
                 if (_alert != null)
                   Positioned(
                     top: 64,

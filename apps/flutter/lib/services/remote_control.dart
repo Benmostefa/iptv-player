@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/remote_data.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
 import 'package:another_iptv_player/widgets/tv_tap.dart';
@@ -142,6 +143,9 @@ class RemoteControlServer {
     }
     final ws = await WebSocketTransformer.upgrade(req);
     clients.value++;
+    _sockets.add(ws);
+    _lastState = null;
+    _stateTimer ??= Timer.periodic(const Duration(seconds: 1), (_) => _broadcastState());
     ws.listen(
       (msg) {
         try {
@@ -149,7 +153,14 @@ class RemoteControlServer {
           if (m is Map) _handle(Map<String, dynamic>.from(m), ws);
         } catch (_) {}
       },
-      onDone: () => clients.value = max(0, clients.value - 1),
+      onDone: () {
+        clients.value = max(0, clients.value - 1);
+        _sockets.remove(ws);
+        if (_sockets.isEmpty) {
+          _stateTimer?.cancel();
+          _stateTimer = null;
+        }
+      },
       onError: (_) {},
     );
   }
@@ -157,9 +168,19 @@ class RemoteControlServer {
   // ---- Exécution des commandes ---------------------------------------------
 
   static void _handle(Map<String, dynamic> m, WebSocket ws) {
-    if (m['q'] == 'favorites') {
-      _sendFavorites(ws);
-      return;
+    switch (m['q']) {
+      case 'favorites':
+        _reply(ws, 'favorites', RemoteData.favorites);
+        return;
+      case 'matches':
+        _reply(ws, 'matches', RemoteData.matches);
+        return;
+      case 'guide':
+        _reply(ws, 'guide', RemoteData.guide);
+        return;
+      case 'state':
+        _lastState = null; // renvoyé au prochain tour
+        return;
     }
     if (m['sync'] is Map) {
       SyncService.handleIncoming(Map<String, dynamic>.from(m['sync'] as Map), ws);
@@ -169,29 +190,64 @@ class RemoteControlServer {
       _play(Map<String, dynamic>.from(m['play'] as Map));
       return;
     }
+    if (m['live'] is String) {
+      _playLive(m['live'] as String);
+      return;
+    }
+    if (m['tab'] is num) {
+      _goTab((m['tab'] as num).toInt());
+      return;
+    }
     final key = m['k'] as String?;
     final player = m['p'] as String?;
     final text = m['t'] as String?;
-    if (player != null) {
-      EventBus().emit('remote_player', player);
-      return;
-    }
     if (text != null) {
       _text(text, m['v'] as String?);
       return;
     }
+    // Une fenêtre est ouverte (langues, menu, choix…) : on navigue dedans ;
+    // Menu ou Retour la referme.
+    if (RemoteRoutes.popupOpen && (key != null && key != 'home')) {
+      switch (key) {
+        case 'menu':
+        case 'back':
+          appNavigatorKey.currentState?.maybePop();
+        case 'ok':
+          final ctx = FocusManager.instance.primaryFocus?.context;
+          if (ctx != null) Actions.maybeInvoke(ctx, const ActivateIntent());
+        default:
+          _generic(key);
+      }
+      return;
+    }
+    if (player != null) {
+      EventBus().emit('remote_player', player);
+      _pokeState();
+      return;
+    }
     if (key == null) return;
-    final node = FocusManager.instance.primaryFocus;
-    // TV en direct ouverte : elle gère toutes les touches (bouquets, chaînes).
-    if (LiveTvScreen.isOpen && key != 'home') {
+    if (key == 'home') {
+      _goTab(2); // l'accueil : Films
+      return;
+    }
+    // TV en direct affichée : elle gère toutes les touches (bouquets, chaînes).
+    if (LiveTvScreen.isOpen) {
       EventBus().emit('remote_player', key);
+      _pokeState();
       return;
     }
     // Lecteur ouvert : il gère lui-même OK, flèches et Menu.
-    if (TvPlayerKeys.isOpen && key != 'back' && key != 'home') {
+    if (TvPlayerKeys.isOpen && key != 'back') {
       EventBus().emit('remote_player', key);
+      _pokeState();
       return;
     }
+    _generic(key);
+  }
+
+  /// Navigation dans toute l'application (flèches, OK, retour, menu).
+  static void _generic(String key) {
+    final node = FocusManager.instance.primaryFocus;
     switch (key) {
       case 'up':
       case 'down':
@@ -208,31 +264,74 @@ class RemoteControlServer {
         if (ctx != null) Actions.maybeInvoke(ctx, const ActivateIntent());
       case 'back':
         appNavigatorKey.currentState?.maybePop();
-      case 'home':
-        appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
       case 'menu':
         final ctx = node?.context;
         if (ctx != null) Actions.maybeInvoke(ctx, const TvMenuIntent());
     }
   }
 
-  /// Chaînes favorites (et films / séries favoris) envoyées au téléphone.
-  static Future<void> _sendFavorites(WebSocket ws) async {
+  static Future<void> _reply(WebSocket ws, String name, Future<List<Map<String, dynamic>>> Function() load) async {
     try {
-      final favs = await FavoritesRepository().getAllFavorites();
-      ws.add(json.encode({
-        'favorites': [
-          for (final f in favs)
-            {
-              'id': f.id,
-              'type': f.contentType.name,
-              'name': f.name,
-              'image': f.imagePath ?? '',
-            },
-        ],
-      }));
+      ws.add(json.encode({name: await load()}));
     } catch (e) {
-      ws.add(json.encode({'favorites': [], 'error': '$e'}));
+      try {
+        ws.add(json.encode({name: [], 'error': '$e'}));
+      } catch (_) {}
+    }
+  }
+
+  /// Onglet de l'appli (0 favoris, 1 TV, 2 films, 3 séries) : on referme
+  /// tout ce qui est ouvert par-dessus puis on y va.
+  static void _goTab(int i) {
+    appNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+    EventBus().emit('remote_tab', i);
+    _pokeState();
+  }
+
+  /// Chaîne lancée depuis la télécommande (matchs, programme).
+  static Future<void> _playLive(String streamId) async {
+    var live = LiveTvScreen.remotePlay;
+    if (live == null || !LiveTvScreen.isOpen) {
+      _goTab(1);
+      for (var i = 0; i < 20 && !LiveTvScreen.isOpen; i++) {
+        await Future.delayed(const Duration(milliseconds: 250));
+      }
+      live = LiveTvScreen.remotePlay;
+    }
+    if (live != null) await live(streamId);
+    _pokeState();
+  }
+
+  // ---- État renvoyé au téléphone (lecture, volume, favori) ------------------
+
+  /// Fournisseurs d'état : la TV en direct et le lecteur s'y inscrivent ;
+  /// le dernier qui répond (non null) est celui à l'écran.
+  static final List<Map<String, dynamic>? Function()> stateProviders = [];
+  static final Set<WebSocket> _sockets = {};
+  static Timer? _stateTimer;
+  static String? _lastState;
+
+  static Map<String, dynamic> _state() {
+    for (final f in stateProviders.reversed) {
+      final s = f();
+      if (s != null) return s;
+    }
+    return const {'player': false};
+  }
+
+  static void _pokeState() {
+    Future.delayed(const Duration(milliseconds: 250), _broadcastState);
+  }
+
+  static void _broadcastState() {
+    if (_sockets.isEmpty) return;
+    final j = json.encode({'state': _state()});
+    if (j == _lastState) return;
+    _lastState = j;
+    for (final ws in [..._sockets]) {
+      try {
+        ws.add(j);
+      } catch (_) {}
     }
   }
 
@@ -305,6 +404,28 @@ class RemoteControlServer {
   }
 }
 
+/// Suit la page du dessus : une fenêtre (dialogue, menu) est-elle ouverte ?
+class RemoteRoutes extends NavigatorObserver {
+  RemoteRoutes._();
+  static final instance = RemoteRoutes._();
+  static Route<dynamic>? _top;
+  static bool get popupOpen => _top is PopupRoute;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _top = route;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _top = previousRoute;
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route == _top) _top = previousRoute;
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute == _top) _top = newRoute;
+  }
+}
+
 class RemoteFavorite {
   final String id;
   final String type; // liveStream | vod | series
@@ -329,14 +450,32 @@ class RemoteControlClient {
   static WebSocket? _ws;
   static final ValueNotifier<RemoteDevice?> connected = ValueNotifier(null);
 
-  /// Favoris reçus de la télé : (id, type, nom, image).
+  /// Chaînes favorites reçues de la télé / du PC.
   static final ValueNotifier<List<RemoteFavorite>?> favorites = ValueNotifier(null);
 
-  static void requestFavorites() => _send({'q': 'favorites'});
+  /// Matchs (aujourd'hui puis les jours suivants) et programme des favoris.
+  static final ValueNotifier<List<Map<String, dynamic>>?> matches = ValueNotifier(null);
+  static final ValueNotifier<List<Map<String, dynamic>>?> guide = ValueNotifier(null);
 
-  static void play(RemoteFavorite f) {
+  /// État à l'écran : {player, playing, volume, muted, live, fav, title}.
+  static final ValueNotifier<Map<String, dynamic>> state = ValueNotifier(const {});
+
+  static void requestFavorites() => _send({'q': 'favorites'});
+  static void requestMatches() => _send({'q': 'matches'});
+  static void requestGuide() => _send({'q': 'guide'});
+
+  static void play(RemoteFavorite f) => live(f.id);
+
+  /// Lance une chaîne (identifiant du fournisseur) sur la télé / le PC.
+  static void live(String streamId) {
     HapticFeedback.mediumImpact();
-    _send({'play': {'id': f.id}});
+    _send({'live': streamId});
+  }
+
+  /// Onglet de l'appli : 0 favoris, 1 TV, 2 films, 3 séries.
+  static void tab(int i) {
+    HapticFeedback.selectionClick();
+    _send({'tab': i});
   }
 
   static Future<List<RemoteDevice>> discover({Duration wait = const Duration(seconds: 2)}) async {
@@ -392,13 +531,18 @@ class RemoteControlClient {
       ws.listen((msg) {
         try {
           final j = json.decode(msg as String);
-          if (j is Map && j['favorites'] is List) {
+          if (j is! Map) return;
+          if (j['favorites'] is List) {
             favorites.value = [
               for (final f in j['favorites'] as List)
-                if (f is Map)
-                  RemoteFavorite('${f['id']}', '${f['type']}', '${f['name']}', '${f['image'] ?? ''}'),
+                if (f is Map) RemoteFavorite('${f['id']}', 'liveStream', '${f['name']}', '${f['logo'] ?? ''}'),
             ];
           }
+          List<Map<String, dynamic>> maps(Object? l) =>
+              [for (final x in (l as List)) if (x is Map) Map<String, dynamic>.from(x)];
+          if (j['matches'] is List) matches.value = maps(j['matches']);
+          if (j['guide'] is List) guide.value = maps(j['guide']);
+          if (j['state'] is Map) state.value = Map<String, dynamic>.from(j['state'] as Map);
         } catch (_) {}
       }, onDone: () {
         if (_ws == ws) {
@@ -406,6 +550,7 @@ class RemoteControlClient {
           connected.value = null;
         }
       }, onError: (_) {});
+      ws.add(json.encode({'q': 'state'}));
       final p = await SharedPreferences.getInstance();
       await p.setString(_kLast, json.encode({'name': d.name, 'host': d.host, 'port': d.port, 'code': code}));
       return null;
