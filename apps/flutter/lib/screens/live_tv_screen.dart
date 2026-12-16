@@ -17,6 +17,7 @@ import 'package:another_iptv_player/screens/live_guide_screen.dart';
 import 'package:another_iptv_player/screens/matches_screen.dart';
 import 'package:another_iptv_player/services/weather_service.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/match_reminders.dart';
 import 'package:another_iptv_player/services/remote_control.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:http/http.dart' as http;
@@ -209,6 +210,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     TvData.logosReady.addListener(_onLogos);
     WeatherService.current.addListener(_onLogos);
     SyncService.changed.addListener(_onSynced);
+    MatchReminders.due.addListener(_onLogos);
     WeatherService.refresh();
     if (widget.startFullscreen && _desktop) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _toggleFullscreen());
@@ -270,6 +272,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     TvData.logosReady.removeListener(_onLogos);
     WeatherService.current.removeListener(_onLogos);
     SyncService.changed.removeListener(_onSynced);
+    MatchReminders.due.removeListener(_onLogos);
     _selEpgTimer?.cancel();
     _infoTimer?.cancel();
     _watchdog?.cancel();
@@ -2511,7 +2514,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     ),
                   ),
                   _buildNowPlaying(size),
-                  _buildClock(),
+                  // Rappel de match : il prend la place de l'heure.
+                  if (MatchReminders.due.value == null) _buildClock(),
                 ],
                 if (_panel != _Panel.none) _buildSide(context, size),
                 if (_panel == _Panel.channels) _buildStrip(context, size),

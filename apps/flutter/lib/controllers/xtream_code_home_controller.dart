@@ -85,6 +85,16 @@ class XtreamCodeHomeController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Recharge les rangées après une mise à jour du catalogue en arrière-plan.
+  Future<void> reload() async {
+    _liveCategories.clear();
+    _movieCategories.clear();
+    _seriesCategories.clear();
+    CatalogIndex.invalidate();
+    await _loadCategories(false);
+    notifyListeners();
+  }
+
   void onNavigationTap(int index) {
     _currentIndex = index;
     notifyListeners();

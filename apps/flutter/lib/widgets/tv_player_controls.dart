@@ -116,6 +116,8 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
       'volume': vol,
       'muted': vol == 0,
       'title': widget.title(),
+      'pos': widget.player.state.position.inSeconds,
+      'dur': widget.player.state.duration.inSeconds,
       'fav': false,
       'canFav': false,
     };

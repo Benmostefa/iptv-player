@@ -49,7 +49,11 @@ class RemoteData {
       while (next < channels.length) {
         final i = next++;
         final l = channels[i];
-        final (now, after) = await TvData.nowNext(l.streamId);
+        EpgProgram? now;
+        EpgProgram? after;
+        try {
+          (now, after) = await TvData.nowNext(l.streamId);
+        } catch (_) {}
         out[i] = {
           ..._channel(l),
           if (now != null)
@@ -109,6 +113,7 @@ class RemoteData {
           'homeScore': e.homeScore,
           'awayScore': e.awayScore,
           'league': e.league,
+          'sport': e.sport,
           'time': e.time?.toIso8601String(),
           'end': e.end?.toIso8601String(),
           'live': e.isLive,

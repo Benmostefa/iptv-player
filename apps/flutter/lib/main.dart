@@ -1,3 +1,5 @@
+import 'package:another_iptv_player/services/match_reminders.dart';
+import 'package:another_iptv_player/widgets/reminder_banner.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
 import 'package:flutter/services.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
@@ -40,6 +42,8 @@ Future<void> main() async {
   await TvMode.load();
   await WeatherService.load();
   await SyncService.init();
+  MatchReminders.player = RemoteControlServer.playLive;
+  MatchReminders.init();
   RemoteControlServer.startIfEnabled();
   await FavoriteLists.load();
   await loadTmdbRatings();
@@ -89,7 +93,16 @@ class MyApp extends StatelessWidget {
         const SingleActivator(LogicalKeyboardKey.numpadEnter): const ActivateIntent(),
       },
       builder: (context, child) => TvFocusRing(
-        child: MouseNavigationListener(child: child ?? const SizedBox.shrink()),
+        child: MouseNavigationListener(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              child ?? const SizedBox.shrink(),
+              // Rappel de match réservé (en haut à droite, partout dans l'appli).
+              const ReminderBanner(),
+            ],
+          ),
+        ),
       ),
       home: AppInitializerScreen(),
       debugShowCheckedModeBanner: false,

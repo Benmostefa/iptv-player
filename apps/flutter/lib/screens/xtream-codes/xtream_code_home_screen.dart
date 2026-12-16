@@ -4,6 +4,8 @@ import 'dart:io' show Platform;
 import 'package:another_iptv_player/screens/live_tv_screen.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
+import 'package:another_iptv_player/services/catalog_refresh.dart';
+import 'package:another_iptv_player/widgets/inline_search_results.dart';
 import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/services/profile_service.dart';
 import 'package:another_iptv_player/widgets/top_nav_bar.dart';
@@ -58,6 +60,9 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
   AppLifecycleListener? _life;
   StreamSubscription<int>? _remoteTab;
 
+  /// Recherche de la barre du haut (null = fermée).
+  String? _search;
+
   @override
   void initState() {
     super.initState();
@@ -65,7 +70,10 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
     checkForUpdatesOnce(context);
     // Téléphone : favoris synchronisés avec le PC / la télé au démarrage
     // et à chaque retour dans l'appli (même Wi-Fi).
-    Future.delayed(const Duration(seconds: 4), SyncService.autoSync);
+    // Catalogue mis à jour puis favoris synchronisés, sans bloquer
+    // (fine barre de progression en haut).
+    BackgroundTasks.onCatalogUpdated = () => _controller.reload();
+    BackgroundTasks.runAtStartup();
     _life = AppLifecycleListener(onResume: SyncService.autoSync);
     SyncService.changed.addListener(_onSynced);
     // Raccourcis de la télécommande du téléphone (Films, Séries, TV, Favoris, Accueil).
@@ -225,6 +233,8 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
                       : ContentType.vod,
             ),
             playlist: widget.playlist,
+            searchQuery: _search,
+            onSearchChanged: (q) => setState(() => _search = q),
             onRefresh: () => Navigator.of(context).pushAndRemoveUntil(
               MaterialPageRoute(
                 builder: (_) => XtreamCodeDataLoaderScreen(
@@ -241,7 +251,21 @@ class _XtreamCodeHomeScreenState extends State<XtreamCodeHomeScreen> {
               (route) => false,
             ),
           ),
-          Expanded(child: _buildPageView(controller)),
+          if (!immersive) const _BackgroundBar(),
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _buildPageView(controller),
+                // Résultats de la recherche par-dessus la page (la TV continue derrière).
+                if (_search != null)
+                  Material(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    child: InlineSearchResults(query: _search!),
+                  ),
+              ],
+            ),
+          ),
         ],
       ),
       ),
@@ -623,4 +647,35 @@ class NavigationSizes {
     required this.iconSize,
     required this.fontSize,
   });
+}
+
+/// Fine barre sous la barre du haut : mise à jour du catalogue,
+/// synchronisation des favoris.
+class _BackgroundBar extends StatelessWidget {
+  const _BackgroundBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<(String, double?)?>(
+      valueListenable: BackgroundTasks.status,
+      builder: (context, st, _) {
+        return AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          child: st == null
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LinearProgressIndicator(value: st.$2, minHeight: 2),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 3),
+                      child: Text(st.$1, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
 }

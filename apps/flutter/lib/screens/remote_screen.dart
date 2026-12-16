@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:another_iptv_player/services/remote_control.dart';
 import 'package:flutter/material.dart';
 
@@ -18,7 +19,21 @@ class _RemoteScreenState extends State<RemoteScreen> {
   @override
   void initState() {
     super.initState();
+    RemoteControlClient.remindMsg.addListener(_onRemind);
     _start();
+  }
+
+  @override
+  void dispose() {
+    RemoteControlClient.remindMsg.removeListener(_onRemind);
+    _flashTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onRemind() {
+    final msg = RemoteControlClient.remindMsg.value;
+    if (msg == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 4)));
   }
 
   Future<void> _start() async {
@@ -154,6 +169,95 @@ class _RemoteScreenState extends State<RemoteScreen> {
   static const _purple = Color(0xFF7B5CFF);
   static const _panel = Color(0xFF1E222B);
   int _tab = 0;
+
+  // ---- Retour visuel sur le téléphone ----------------------------------------
+  (IconData, String, double?)? _flashInfo;
+  Timer? _flashTimer;
+
+  void _flash(IconData icon, String text, [double? value]) {
+    _flashTimer?.cancel();
+    setState(() => _flashInfo = (icon, text, value));
+    _flashTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _flashInfo = null);
+    });
+  }
+
+  String _clock(int s) {
+    final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = (s % 60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$sec' : '$m:$sec';
+  }
+
+  void _seekFlash(Map<String, dynamic> st, int delta) {
+    final dur = (st['dur'] as num?)?.toInt() ?? 0;
+    final pos = (((st['pos'] as num?)?.toInt() ?? 0) + delta).clamp(0, dur > 0 ? dur : 1 << 30);
+    RemoteControlClient.state.value = {...RemoteControlClient.state.value, 'pos': pos};
+    _flash(delta > 0 ? Icons.forward_30 : Icons.replay_10,
+        dur > 0 ? '${_clock(pos)} / ${_clock(dur)}' : (delta > 0 ? '+$delta s' : '$delta s'), dur > 0 ? pos / dur : null);
+  }
+
+  Widget _flashCard() {
+    final f = _flashInfo!;
+    return Container(
+      width: 220,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _purple.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(f.$1, color: Colors.white, size: 46),
+          const SizedBox(height: 10),
+          Text(f.$2, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          if (f.$3 != null) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: f.$3!.clamp(0.0, 1.0),
+                minHeight: 8,
+                backgroundColor: Colors.white12,
+                valueColor: const AlwaysStoppedAnimation(_purple),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Grand bouton d'une ligne (icône + texte), deux par rangée.
+  Widget _wide(IconData icon, String label, VoidCallback onTap, {bool active = false}) => Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Material(
+            color: active ? Colors.amber.withValues(alpha: 0.25) : _panel,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: onTap,
+              child: SizedBox(
+                height: 46,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, color: active ? Colors.amber : Colors.white, size: 20),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _btn(IconData icon, VoidCallback onTap, {String? tip, double size = 52, Color? color, Color iconColor = Colors.white}) {
     return Tooltip(
@@ -341,9 +445,11 @@ class _RemoteScreenState extends State<RemoteScreen> {
         // Mise à jour immédiate de l'icône (la télé confirme juste après).
         void optimistic(Map<String, dynamic> change) =>
             RemoteControlClient.state.value = {...RemoteControlClient.state.value, ...change};
+        final reminder = st['reminder'] is Map ? Map<String, dynamic>.from(st['reminder'] as Map) : null;
         return LayoutBuilder(builder: (context, c) {
           final cross = (c.maxWidth - 2 * 64 - 48).clamp(180.0, 280.0);
-          return ListView(
+          return Stack(children: [
+            ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
               Container(
@@ -366,8 +472,36 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   ],
                 ),
               ),
+              if (reminder != null) ...[
+                const SizedBox(height: 10),
+                Material(
+                  color: const Color(0xFF2E3B14),
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: RemoteControlClient.remindPlay,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.notifications_active, color: Color(0xFFB9F35A)),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '${reminder['title']} · ${_hm(reminder['time'] as String?)}'
+                              '${'${reminder['channel']}'.isNotEmpty ? '\n${reminder['channel']}' : ''}',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const Text('LANCER', style: TextStyle(color: Color(0xFFB9F35A), fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
-              // Raccourcis : Films, Séries, TV, Favoris, Cover Flow.
+              // Raccourcis : Films, Séries, TV, Favoris.
               Row(
                 children: [
                   _shortcut(Icons.movie_outlined, 'Films', 2),
@@ -380,33 +514,17 @@ class _RemoteScreenState extends State<RemoteScreen> {
               Row(
                 children: [
                   // Mode enfants : affiches -10 ans et horreur floutées.
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Material(
-                        color: st['kids'] == true ? Colors.amber.withValues(alpha: 0.25) : _panel,
-                        borderRadius: BorderRadius.circular(14),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: RemoteControlClient.kids,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(st['kids'] == true ? Icons.visibility_off : Icons.visibility,
-                                    color: st['kids'] == true ? Colors.amber : Colors.white, size: 20),
-                                const SizedBox(width: 8),
-                                Text(st['kids'] == true ? 'Affiches floutées' : 'Flouter les affiches',
-                                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  _wide(
+                    st['kids'] == true ? Icons.visibility_off : Icons.visibility,
+                    st['kids'] == true ? 'Affiches floutées' : 'Flouter',
+                    () {
+                      RemoteControlClient.kids();
+                      _flash(st['kids'] == true ? Icons.visibility : Icons.visibility_off,
+                          st['kids'] == true ? 'Affiches visibles' : 'Affiches floutées');
+                    },
+                    active: st['kids'] == true,
                   ),
-                  _shortcut(Icons.view_carousel_outlined, 'Cover Flow', -1),
+                  _wide(Icons.view_carousel_outlined, 'Cover Flow', RemoteControlClient.coverFlow),
                 ],
               ),
               const SizedBox(height: 14),
@@ -423,11 +541,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   _rocker('VOL', Icons.add, Icons.remove, () {
-                    optimistic({'volume': (vol + 10).clamp(0, 100), 'muted': false});
+                    final v = (vol + 10).clamp(0, 100);
+                    optimistic({'volume': v, 'muted': false});
+                    _flash(Icons.volume_up, 'Volume $v', v / 100);
                     p('vol+');
                   }, () {
                     final v = (vol - 10).clamp(0, 100);
                     optimistic({'volume': v, 'muted': v == 0});
+                    _flash(v == 0 ? Icons.volume_off : Icons.volume_down, v == 0 ? 'Muet' : 'Volume $v', v / 100);
                     p('vol-');
                   }, cross),
                   _cross(cross),
@@ -466,48 +587,44 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   _labeled(
                     _btn(muted ? Icons.volume_off : Icons.volume_up, () {
                       optimistic({'muted': !muted, 'volume': muted ? 100 : 0});
+                      _flash(muted ? Icons.volume_up : Icons.volume_off, muted ? 'Son remis' : 'Muet', muted ? 1.0 : 0.0);
                       p('mute');
                     }, tip: muted ? 'Remettre le son' : 'Couper le son', iconColor: muted ? Colors.redAccent : Colors.white),
                     muted ? 'Son' : 'Muet',
                   ),
-                  if (!live) _labeled(_btn(Icons.replay_10, () => p('rewind'), tip: 'Reculer 10 s'), '−10 s'),
+                  if (!live) _labeled(_btn(Icons.replay_10, () {
+                        _seekFlash(st, -10);
+                        p('rewind');
+                      }, tip: 'Reculer 10 s'), '−10 s'),
                   _labeled(
                     _btn(playing ? Icons.pause : Icons.play_arrow, () {
                       optimistic({'playing': !playing});
+                      _flash(playing ? Icons.pause : Icons.play_arrow, playing ? 'Pause' : 'Lecture');
                       p('playpause');
                     }, tip: playing ? 'Pause' : 'Lecture', size: 64, color: _purple),
                     playing ? 'Pause' : 'Lecture',
                   ),
-                  if (!live) _labeled(_btn(Icons.forward_30, () => p('forward'), tip: 'Avancer 30 s'), '+30 s'),
+                  if (!live) _labeled(_btn(Icons.forward_30, () {
+                        _seekFlash(st, 30);
+                        p('forward');
+                      }, tip: 'Avancer 30 s'), '+30 s'),
                   if (canFav || live)
                     _labeled(
                       _btn(fav ? Icons.star : Icons.star_border, () {
                         optimistic({'fav': !fav});
+                        _flash(fav ? Icons.star_border : Icons.star, fav ? 'Retirée des favoris' : 'Ajoutée aux favoris');
                         p('fav');
                       }, tip: 'Chaîne en favori', iconColor: fav ? Colors.amber : Colors.white),
                       'Favori',
                     ),
-                  _labeled(_btn(Icons.subtitles_outlined, () => p('tracks'), tip: 'Langue et sous-titres'), 'Langue'),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => p('previous'),
-                    icon: const Icon(Icons.skip_previous, color: Colors.white70),
-                    label: Text(live ? 'Chaîne préc.' : 'Précédent', style: const TextStyle(color: Colors.white70)),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => p('next'),
-                    icon: const Icon(Icons.skip_next, color: Colors.white70),
-                    label: Text(live ? 'Chaîne suiv.' : 'Suivant', style: const TextStyle(color: Colors.white70)),
-                  ),
                 ],
               ),
             ],
-          );
+            ),
+            // Retour sur le téléphone : on voit le volume, la pause, etc.
+            // sans regarder la télé.
+            if (_flashInfo != null) Positioned.fill(child: IgnorePointer(child: Center(child: _flashCard()))),
+          ]);
         });
       },
     );
@@ -549,27 +666,78 @@ class _RemoteScreenState extends State<RemoteScreen> {
         if (list.isEmpty) {
           return const Center(child: Text('Aucun match trouvé.', style: TextStyle(color: Colors.white60)));
         }
+        // Filtre par sport (Foot, Basket, Combat…).
+        final sports = <String>{for (final m in list) '${m['sport'] ?? ''}'}..remove('');
+        final shown = _sport == 'Tous' ? list : list.where((m) => m['sport'] == _sport).toList();
+        final now = DateTime.now();
         final sections = <(String, List<Map<String, dynamic>>)>[
-          ('En direct', list.where((m) => m['today'] == true && m['live'] == true).toList()),
-          ('Prochainement', list.where((m) => m['today'] == true && m['live'] != true && m['finished'] != true).toList()),
-          ('Terminés', list.where((m) => m['today'] == true && m['finished'] == true).toList()),
-          ('Les jours suivants', list.where((m) => m['today'] != true).toList()),
+          ('Aujourd\'hui · ${_dateLabel(now)}', const []),
+          ('En direct', shown.where((m) => m['today'] == true && m['live'] == true).toList()),
+          ('Prochainement', shown.where((m) => m['today'] == true && m['live'] != true && m['finished'] != true).toList()),
+          ('Terminés', shown.where((m) => m['today'] == true && m['finished'] == true).toList()),
         ];
+        final days = <String, List<Map<String, dynamic>>>{};
+        for (final m in shown.where((m) => m['today'] != true)) {
+          final d = DateTime.tryParse('${m['time']}')?.toLocal();
+          if (d == null) continue;
+          final tomorrow = DateTime(now.year, now.month, now.day + 1);
+          final label = (d.year == tomorrow.year && d.month == tomorrow.month && d.day == tomorrow.day)
+              ? 'Demain · ${_dateLabel(d)}'
+              : _dateLabel(d, capital: true);
+          days.putIfAbsent(label, () => []).add(m);
+        }
+        for (final e in days.entries) {
+          sections.add((e.key, const []));
+          sections.add(('', e.value));
+        }
         return RefreshIndicator(
           onRefresh: () async => RemoteControlClient.requestMatches(),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
             children: [
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final sp in ['Tous', ...sports])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(_sportName(sp)),
+                          selected: _sport == sp,
+                          showCheckmark: false,
+                          selectedColor: const Color(0xFFB9F35A),
+                          labelStyle: TextStyle(color: _sport == sp ? Colors.black : Colors.white),
+                          backgroundColor: _panel,
+                          side: BorderSide.none,
+                          onSelected: (_) => setState(() => _sport = sp),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               for (final (name, items) in sections)
-                if (items.isNotEmpty) ...[
+                if (items.isEmpty && name.isNotEmpty && !const ['En direct', 'Prochainement', 'Terminés'].contains(name))
+                  // Titre du jour (avec la date).
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+                    padding: const EdgeInsets.fromLTRB(4, 18, 4, 4),
                     child: Text(name,
-                        style: TextStyle(
-                            color: name == 'En direct' ? Colors.redAccent : Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold)),
-                  ),
+                        style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                  )
+                else if (items.isNotEmpty) ...[
+                  if (name.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+                      child: Text(name.toUpperCase(),
+                          style: TextStyle(
+                              color: name == 'En direct'
+                                  ? Colors.redAccent
+                                  : (name == 'Terminés' ? Colors.white54 : const Color(0xFFB9F35A)),
+                              fontSize: 13,
+                              letterSpacing: 1.2,
+                              fontWeight: FontWeight.w800)),
+                    ),
                   for (final m in items) _matchRow(m),
                 ],
             ],
@@ -577,6 +745,36 @@ class _RemoteScreenState extends State<RemoteScreen> {
         );
       },
     );
+  }
+
+  String _sport = 'Tous';
+
+  static const _jours = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+  static const _mois = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre',
+      'octobre', 'novembre', 'décembre'];
+
+  String _dateLabel(DateTime d, {bool capital = false}) {
+    final j = _jours[d.weekday - 1];
+    return '${capital ? j[0].toUpperCase() + j.substring(1) : j} ${d.day} ${_mois[d.month - 1]}';
+  }
+
+  String _sportName(String s) => switch (s) {
+        'Tous' => 'Tous',
+        'Soccer' => '⚽ Foot',
+        'Basketball' => '🏀 Basket',
+        'Fighting' => '🥊 Combat',
+        'Tennis' => '🎾 Tennis',
+        'Motorsport' => '🏎️ Auto / moto',
+        'Rugby' => '🏉 Rugby',
+        'American Football' => '🏈 Foot US',
+        'Ice Hockey' => '🏒 Hockey',
+        'Handball' => '🤾 Handball',
+        _ => s,
+      };
+
+  String _matchKey(Map<String, dynamic> m) {
+    final t = DateTime.tryParse('${m['time']}');
+    return '${m['home']}|${m['away']}|${t?.toUtc().toIso8601String()}';
   }
 
   Widget _matchRow(Map<String, dynamic> m) {
@@ -606,7 +804,19 @@ class _RemoteScreenState extends State<RemoteScreen> {
           padding: const EdgeInsets.all(12),
           child: Column(
             children: [
-              Text('${m['league'] ?? ''}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text('${m['league'] ?? ''}',
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  ),
+                  if ((RemoteControlClient.state.value['booked'] as List? ?? const []).contains(_matchKey(m))) ...[
+                    const SizedBox(width: 6),
+                    const Icon(Icons.notifications_active, color: Color(0xFFB9F35A), size: 15),
+                  ],
+                ],
+              ),
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -662,6 +872,28 @@ class _RemoteScreenState extends State<RemoteScreen> {
               child: Text('${m['home']} – ${m['away']}',
                   style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
             ),
+            if (m['live'] != true && m['finished'] != true)
+              ValueListenableBuilder<Map<String, dynamic>>(
+                valueListenable: RemoteControlClient.state,
+                builder: (_, st, __) {
+                  final key = _matchKey(m);
+                  final booked = (st['booked'] as List? ?? const []).contains(key);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: booked ? Colors.white12 : const Color(0xFFB9F35A),
+                        foregroundColor: booked ? Colors.white : Colors.black,
+                      ),
+                      onPressed: () => booked ? RemoteControlClient.unremind(key) : RemoteControlClient.remind(m),
+                      icon: Icon(booked ? Icons.notifications_off : Icons.notifications_active),
+                      label: Text(booked
+                          ? 'Annuler la réservation'
+                          : 'Réserver pour ${_hm(m['time'] as String?)} (rappel sur la télé)'),
+                    ),
+                  );
+                },
+              ),
             if (channels.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(8),
@@ -693,11 +925,18 @@ class _RemoteScreenState extends State<RemoteScreen> {
       builder: (context, list, _) {
         if (list == null) return const Center(child: CircularProgressIndicator());
         if (list.isEmpty) {
-          return const Center(
+          final err = RemoteControlClient.guideError.value;
+          return Center(
             child: Padding(
-              padding: EdgeInsets.all(32),
-              child: Text('Ajoute des chaînes en favori pour voir leur programme ici.',
-                  textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+              padding: const EdgeInsets.all(32),
+              child: Text(
+                err != null
+                    ? 'Programme indisponible : $err'
+                    : 'Aucune chaîne favorite trouvée sur la télé / le PC.\n'
+                        'Mets des chaînes en favori (bouton ★) pour voir ici ce qui passe dessus.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white60),
+              ),
             ),
           );
         }

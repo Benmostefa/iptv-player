@@ -6,14 +6,17 @@ import 'package:another_iptv_player/screens/profiles_screen.dart';
 import 'package:another_iptv_player/utils/app_brand.dart';
 import 'package:another_iptv_player/widgets/connection_test_dialog.dart';
 import 'package:another_iptv_player/models/playlist_model.dart';
-import 'package:another_iptv_player/screens/actor_search_screen.dart';
 import 'package:another_iptv_player/services/app_state.dart';
 import 'package:another_iptv_player/widgets/kids_guard.dart';
 import 'package:another_iptv_player/widgets/subscription_account_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:another_iptv_player/services/profile_service.dart';
 
-/// Barre du haut façon Netflix : Films, Séries, TV, Favoris à gauche ;
-/// recherche, réglages et profil à droite.
+/// Barre du haut façon Netflix : Films, Séries, TV, Favoris, recherche et
+/// Cover Flow à gauche ; réglages, test de connexion, météo et profil à droite.
+/// La recherche s'ouvre dans la barre elle-même (les résultats s'affichent
+/// dans la page).
 class TopNavBar extends StatelessWidget {
   final int currentIndex;
   final void Function(int index) onSelect;
@@ -21,6 +24,10 @@ class TopNavBar extends StatelessWidget {
   final Playlist playlist;
   final void Function(Playlist updated) onRenewed;
   final VoidCallback onRefresh;
+
+  /// Texte recherché ; null = recherche fermée.
+  final String? searchQuery;
+  final void Function(String? query)? onSearchChanged;
 
   const TopNavBar({
     super.key,
@@ -30,6 +37,8 @@ class TopNavBar extends StatelessWidget {
     required this.playlist,
     required this.onRenewed,
     required this.onRefresh,
+    this.searchQuery,
+    this.onSearchChanged,
   });
 
   // Index des pages : 0 favoris/historique, 1 TV, 2 films, 3 séries, 4 réglages.
@@ -39,6 +48,37 @@ class TopNavBar extends StatelessWidget {
     ('TV', 1),
     ('Mes favoris', 0),
   ];
+
+  bool get _searching => searchQuery != null;
+
+  void _openSearch() {
+    if (onSearchChanged != null) {
+      onSearchChanged!('');
+    } else {
+      onSearch();
+    }
+  }
+
+  Widget _searchButton() => IconButton(
+        tooltip: 'Rechercher un film, une série, un acteur, un réalisateur',
+        icon: const Icon(Icons.search),
+        onPressed: _openSearch,
+      );
+
+  Widget _coverFlowButton(BuildContext context) => IconButton(
+        tooltip: 'Affiches en grand (Cover Flow)',
+        icon: const Icon(Icons.view_carousel_outlined),
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const CoverFlowScreen()),
+        ),
+      );
+
+  Widget _searchField() => _InlineSearchField(
+        initial: searchQuery ?? '',
+        onChanged: (q) => onSearchChanged?.call(q),
+        onClose: () => onSearchChanged?.call(null),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -65,57 +105,35 @@ class TopNavBar extends StatelessWidget {
               ),
               const SizedBox(width: 32),
               for (final it in _items) _navItem(context, it.$1, it.$2),
-              const Spacer(),
-              if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
-              IconButton(
-                tooltip: 'Rechercher par acteur / réalisateur',
-                icon: const Icon(Icons.person_search),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ActorSearchScreen()),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Rechercher',
-                icon: const Icon(Icons.search),
-                onPressed: onSearch,
-              ),
-              IconButton(
-                tooltip: 'Réglages',
-                icon: Icon(
-                  Icons.settings,
-                  color: currentIndex == 4 ? scheme.primary : null,
-                ),
-                onPressed: () => onSelect(4),
-              ),
-              IconButton(
-                tooltip: 'Test de connexion (internet, serveur, vitesse)',
-                icon: const Icon(Icons.network_check),
-                onPressed: () => showConnectionTest(context),
-              ),
-              IconButton(
-                tooltip: 'Actualiser (recharger les films, séries et chaînes)',
-                icon: const Icon(Icons.refresh),
-                onPressed: onRefresh,
-              ),
-              IconButton(
-                tooltip: 'Affiches en grand (Cover Flow)',
-                icon: const Icon(Icons.view_carousel_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const CoverFlowScreen()),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Synchroniser les favoris avec le téléphone / la télé',
-                icon: const Icon(Icons.sync),
-                onPressed: () => showSyncDialog(context),
-              ),
               const SizedBox(width: 8),
-              const ClockWeather(),
-              const ProfileSwitchButton(),
-              ProfileButton(playlist: playlist, onRenewed: onRenewed),
-              const SizedBox(width: 16),
+              if (_searching) ...[
+                // La recherche prend toute la place vers la droite.
+                Expanded(child: _searchField()),
+                const SizedBox(width: 16),
+              ] else ...[
+                _searchButton(),
+                _coverFlowButton(context),
+                const Spacer(),
+                if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
+                IconButton(
+                  tooltip: 'Réglages',
+                  icon: Icon(
+                    Icons.settings,
+                    color: currentIndex == 4 ? scheme.primary : null,
+                  ),
+                  onPressed: () => onSelect(4),
+                ),
+                IconButton(
+                  tooltip: 'Test de connexion (internet, serveur, vitesse)',
+                  icon: const Icon(Icons.network_check),
+                  onPressed: () => showConnectionTest(context),
+                ),
+                const SizedBox(width: 8),
+                const ClockWeather(),
+                const SizedBox(width: 4),
+                ProfileButton(playlist: playlist, onRenewed: onRenewed),
+                const SizedBox(width: 16),
+              ],
             ],
           ),
         ),
@@ -136,91 +154,76 @@ class TopNavBar extends StatelessWidget {
           children: [
             SizedBox(
               height: 52,
-              child: Row(
-                children: [
-                  const SizedBox(width: 14),
-                  Text(
-                    AppBrand.shortName,
-                    style: TextStyle(
-                      color: scheme.primary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
-                  IconButton(
-                    tooltip: 'Rechercher',
-                    icon: const Icon(Icons.search),
-                    onPressed: onSearch,
-                  ),
-                  // Téléphone : la télécommande directement dans la barre.
-                  IconButton(
-                    tooltip: 'Télécommande de la télé / du PC',
-                    icon: const Icon(Icons.settings_remote),
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const RemoteScreen()),
-                    ),
-                  ),
-                  const ProfileSwitchButton(),
-                  ProfileButton(playlist: playlist, onRenewed: onRenewed, compact: true),
-                  PopupMenuButton<String>(
-                    tooltip: 'Plus',
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (v) {
-                      switch (v) {
-                        case 'actor':
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const ActorSearchScreen()),
-                          );
-                        case 'settings':
-                          onSelect(4);
-                        case 'test':
-                          showConnectionTest(context);
-                        case 'refresh':
-                          onRefresh();
-                        case 'sync':
-                          showSyncDialog(context);
-                        case 'remote':
-                          Navigator.push(
+              child: _searching
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: _searchField(),
+                    )
+                  : Row(
+                      children: [
+                        const SizedBox(width: 14),
+                        Text(
+                          AppBrand.shortName,
+                          style: TextStyle(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 22,
+                            letterSpacing: 2,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (currentIndex == 2 || currentIndex == 3) const KidsModeButton(),
+                        _searchButton(),
+                        // Téléphone : la télécommande directement dans la barre.
+                        IconButton(
+                          tooltip: 'Télécommande de la télé / du PC',
+                          icon: const Icon(Icons.settings_remote),
+                          onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(builder: (_) => const RemoteScreen()),
-                          );
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'remote',
-                        child: ListTile(leading: Icon(Icons.settings_remote), title: Text('Télécommande de la télé')),
-                      ),
-                      PopupMenuItem(
-                        value: 'actor',
-                        child: ListTile(leading: Icon(Icons.person_search), title: Text('Recherche par acteur')),
-                      ),
-                      PopupMenuItem(
-                        value: 'settings',
-                        child: ListTile(leading: Icon(Icons.settings), title: Text('Réglages')),
-                      ),
-                      PopupMenuItem(
-                        value: 'test',
-                        child: ListTile(leading: Icon(Icons.network_check), title: Text('Test de connexion')),
-                      ),
-                      PopupMenuItem(
-                        value: 'refresh',
-                        child: ListTile(leading: Icon(Icons.refresh), title: Text('Actualiser')),
-                      ),
-                      PopupMenuItem(
-                        value: 'sync',
-                        child: ListTile(leading: Icon(Icons.sync), title: Text('Synchroniser les favoris')),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 4),
-                ],
-              ),
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: 'Plus',
+                          icon: const Icon(Icons.more_vert),
+                          onSelected: (v) {
+                            switch (v) {
+                              case 'cover':
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (_) => const CoverFlowScreen()),
+                                );
+                              case 'settings':
+                                onSelect(4);
+                              case 'test':
+                                showConnectionTest(context);
+                              case 'sync':
+                                showSyncDialog(context);
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'cover',
+                              child: ListTile(leading: Icon(Icons.view_carousel_outlined), title: Text('Cover Flow')),
+                            ),
+                            PopupMenuItem(
+                              value: 'settings',
+                              child: ListTile(leading: Icon(Icons.settings), title: Text('Réglages')),
+                            ),
+                            PopupMenuItem(
+                              value: 'test',
+                              child: ListTile(leading: Icon(Icons.network_check), title: Text('Test de connexion')),
+                            ),
+                            PopupMenuItem(
+                              value: 'sync',
+                              child: ListTile(leading: Icon(Icons.sync), title: Text('Synchroniser les favoris')),
+                            ),
+                          ],
+                        ),
+                        ProfileButton(playlist: playlist, onRenewed: onRenewed, compact: true),
+                        const SizedBox(width: 8),
+                      ],
+                    ),
             ),
             SizedBox(
               height: 42,
@@ -238,9 +241,12 @@ class TopNavBar extends StatelessWidget {
 
   Widget _navItem(BuildContext context, String label, int index) {
     final scheme = Theme.of(context).colorScheme;
-    final selected = currentIndex == index;
+    final selected = currentIndex == index && !_searching;
     return InkWell(
-      onTap: () => onSelect(index),
+      onTap: () {
+        if (_searching) onSearchChanged?.call(null);
+        onSelect(index);
+      },
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -266,6 +272,76 @@ class TopNavBar extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Champ de recherche qui s'ouvre dans la barre du haut.
+class _InlineSearchField extends StatefulWidget {
+  final String initial;
+  final void Function(String) onChanged;
+  final VoidCallback onClose;
+  const _InlineSearchField({required this.initial, required this.onChanged, required this.onClose});
+
+  @override
+  State<_InlineSearchField> createState() => _InlineSearchFieldState();
+}
+
+class _InlineSearchFieldState extends State<_InlineSearchField> {
+  late final TextEditingController _c = TextEditingController(text: widget.initial);
+  final _focus = FocusNode();
+  double _width = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // Petit effet : le champ s'agrandit vers la droite.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _width = 1);
+      _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) => Align(
+        alignment: Alignment.centerLeft,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+          width: _width == 0 ? 48 : box.maxWidth,
+          height: 42,
+          child: CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onClose},
+            child: TextField(
+              controller: _c,
+              focusNode: _focus,
+              onChanged: widget.onChanged,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Titre d\'un film ou d\'une série, acteur ou réalisateur…',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: IconButton(
+                  tooltip: 'Fermer la recherche',
+                  icon: const Icon(Icons.close),
+                  onPressed: widget.onClose,
+                ),
+                filled: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -311,6 +387,46 @@ class _ProfileButtonState extends State<ProfileButton> {
     });
   }
 
+  /// Menu du profil : changer de profil ou voir l'abonnement.
+  Future<void> _menu() async {
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return _open();
+    final pos = RelativeRect.fromRect(
+      Rect.fromPoints(
+        box.localToGlobal(box.size.bottomLeft(Offset.zero), ancestor: overlay),
+        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
+      ),
+      Offset.zero & overlay.size,
+    );
+    final v = await showMenu<String>(
+      context: context,
+      position: pos,
+      items: [
+        PopupMenuItem(
+          value: 'profile',
+          child: ListTile(
+            leading: const Icon(Icons.switch_account),
+            title: Text('Changer de profil (${ProfileService.active.value.name})'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'sub',
+          child: ListTile(
+            leading: const Icon(Icons.card_membership),
+            title: Text('Mon abonnement · ${_playlist.name}'),
+          ),
+        ),
+      ],
+    );
+    if (!mounted) return;
+    if (v == 'profile') {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WhoIsWatchingScreen()));
+    } else if (v == 'sub') {
+      _open();
+    }
+  }
+
   Future<void> _open() async {
     await showDialog(
       context: context,
@@ -336,8 +452,6 @@ class _ProfileButtonState extends State<ProfileButton> {
 
   @override
   Widget build(BuildContext context) {
-    final name = _playlist.name;
-    final initial = name.isNotEmpty ? name.characters.first.toUpperCase() : '?';
     final Color badgeColor;
     final String badge;
     if (_offline) {
@@ -358,32 +472,25 @@ class _ProfileButtonState extends State<ProfileButton> {
       badge = widget.compact ? '${_daysLeft!} j' : '${_daysLeft!} j restants';
     }
     return Tooltip(
-      message: 'Mon abonnement (nouveau code, appareils connectés)',
+      message: 'Profil et abonnement',
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
-        onTap: _open,
+        onTap: _menu,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                child: Text(
-                  initial,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onPrimary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+              // Avatar du profil, en rond (plus d'initiale du fournisseur).
+              ValueListenableBuilder<Profile>(
+                valueListenable: ProfileService.active,
+                builder: (_, p, __) => ProfileAvatarView(avatar: p.avatar, size: widget.compact ? 32 : 38, round: true),
               ),
-              SizedBox(width: widget.compact ? 6 : 10),
+              SizedBox(width: widget.compact ? 4 : 8),
               Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!widget.compact) Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                   Container(
                     margin: const EdgeInsets.only(top: 2),
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -398,7 +505,7 @@ class _ProfileButtonState extends State<ProfileButton> {
                   ),
                 ],
               ),
-              if (!widget.compact) const Icon(Icons.arrow_drop_down),
+              if (!widget.compact) const Icon(Icons.arrow_drop_down, size: 20),
             ],
           ),
         ),

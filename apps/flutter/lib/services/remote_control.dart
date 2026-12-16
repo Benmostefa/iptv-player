@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:another_iptv_player/services/event_bus.dart';
 import 'package:another_iptv_player/services/sync_service.dart';
 import 'package:another_iptv_player/services/kids_mode.dart';
+import 'package:another_iptv_player/services/match_reminders.dart';
 import 'package:another_iptv_player/services/remote_data.dart';
 import 'package:another_iptv_player/services/tv_mode.dart';
 import 'package:another_iptv_player/utils/mouse_navigation.dart';
@@ -196,6 +197,26 @@ class RemoteControlServer {
       _playLive(m['live'] as String);
       return;
     }
+    // Réservation d'un match depuis le téléphone.
+    if (m['remind'] is Map) {
+      final r = MatchReminder.fromJson(Map<String, dynamic>.from(m['remind'] as Map));
+      () async {
+        final msg = r == null ? 'Match sans heure : impossible de le réserver.' : await MatchReminders.book(r);
+        try {
+          ws.add(json.encode({'remindResult': msg, 'booked': [for (final b in MatchReminders.booked.value) b.key]}));
+        } catch (_) {}
+        _lastState = null;
+      }();
+      return;
+    }
+    if (m['unremind'] is String) {
+      MatchReminders.cancel(m['unremind'] as String).then((_) => _lastState = null);
+      return;
+    }
+    if (m['remindPlay'] != null) {
+      MatchReminders.watch();
+      return;
+    }
     if (m['kids'] != null) {
       KidsMode.toggle();
       _pokeState();
@@ -308,6 +329,8 @@ class RemoteControlServer {
   }
 
   /// Chaîne lancée depuis la télécommande (matchs, programme).
+  static Future<void> playLive(String streamId) => _playLive(streamId);
+
   static Future<void> _playLive(String streamId) async {
     var live = LiveTvScreen.remotePlay;
     if (live == null || !LiveTvScreen.isOpen) {
@@ -331,7 +354,17 @@ class RemoteControlServer {
   static String? _lastState;
 
   static Map<String, dynamic> _state() {
-    final kids = {'kids': KidsMode.enabled.value};
+    final due = MatchReminders.due.value;
+    final kids = <String, dynamic>{
+      'kids': KidsMode.enabled.value,
+      'booked': [for (final b in MatchReminders.booked.value) b.key],
+      if (due != null)
+        'reminder': {
+          'title': due.title,
+          'time': due.start.toIso8601String(),
+          'channel': due.channels.isEmpty ? '' : due.channels.first.$2,
+        },
+    };
     for (final f in stateProviders.reversed) {
       final s = f();
       if (s != null) return {...s, ...kids};
@@ -476,6 +509,7 @@ class RemoteControlClient {
   /// Matchs (aujourd'hui puis les jours suivants) et programme des favoris.
   static final ValueNotifier<List<Map<String, dynamic>>?> matches = ValueNotifier(null);
   static final ValueNotifier<List<Map<String, dynamic>>?> guide = ValueNotifier(null);
+  static final ValueNotifier<String?> guideError = ValueNotifier(null);
 
   /// État à l'écran : {player, playing, volume, muted, live, fav, title}.
   static final ValueNotifier<Map<String, dynamic>> state = ValueNotifier(const {});
@@ -490,6 +524,21 @@ class RemoteControlClient {
   static void live(String streamId) {
     HapticFeedback.mediumImpact();
     _send({'live': streamId});
+  }
+
+  /// Réponse à une réservation de match.
+  static final ValueNotifier<String?> remindMsg = ValueNotifier(null);
+
+  static void remind(Map<String, dynamic> match) {
+    HapticFeedback.mediumImpact();
+    _send({'remind': match});
+  }
+
+  static void unremind(String key) => _send({'unremind': key});
+
+  static void remindPlay() {
+    HapticFeedback.mediumImpact();
+    _send({'remindPlay': 1});
   }
 
   /// Floute / défloute les affiches (mode enfants) sur la télé / le PC.
@@ -574,8 +623,16 @@ class RemoteControlClient {
           List<Map<String, dynamic>> maps(Object? l) =>
               [for (final x in (l as List)) if (x is Map) Map<String, dynamic>.from(x)];
           if (j['matches'] is List) matches.value = maps(j['matches']);
-          if (j['guide'] is List) guide.value = maps(j['guide']);
+          if (j['guide'] is List) {
+            guideError.value = j['error'] as String?;
+            guide.value = maps(j['guide']);
+          }
           if (j['state'] is Map) state.value = Map<String, dynamic>.from(j['state'] as Map);
+          if (j['remindResult'] is String) {
+            remindMsg.value = null;
+            remindMsg.value = j['remindResult'] as String;
+            if (j['booked'] is List) state.value = {...state.value, 'booked': j['booked']};
+          }
         } catch (_) {}
       }, onDone: () {
         if (_ws == ws) {

@@ -7,7 +7,10 @@ class ProfileAvatarView extends StatelessWidget {
   final int avatar;
   final double size;
   final bool selected;
-  const ProfileAvatarView({super.key, required this.avatar, this.size = 120, this.selected = false});
+
+  /// Rond (barre du haut) au lieu d'un carré arrondi.
+  final bool round;
+  const ProfileAvatarView({super.key, required this.avatar, this.size = 120, this.selected = false, this.round = false});
 
   @override
   Widget build(BuildContext context) {
@@ -17,7 +20,7 @@ class ProfileAvatarView extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.12),
+        borderRadius: BorderRadius.circular(round ? size / 2 : size * 0.12),
         gradient: LinearGradient(colors: [c1, c2], begin: Alignment.topLeft, end: Alignment.bottomRight),
         border: Border.all(color: selected ? Colors.white : Colors.transparent, width: size > 60 ? 3 : 2),
       ),

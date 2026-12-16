@@ -1,3 +1,4 @@
+import 'package:another_iptv_player/services/match_reminders.dart';
 import 'package:another_iptv_player/models/live_stream.dart';
 import 'package:another_iptv_player/services/live_grouping.dart';
 import 'package:another_iptv_player/services/tv_data_service.dart';
@@ -182,7 +183,7 @@ class _MatchesScreenState extends State<MatchesScreen> {
                           : ListView(
                               padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
                               children: [
-                                _dayTitle('Aujourd\'hui'),
+                                _dayTitle('Aujourd\'hui · ${_dayLabel(now)}'),
                                 if (live.isNotEmpty) _section('EN DIRECT', Colors.redAccent),
                                 for (final e in live) row(e),
                                 if (soon.isNotEmpty) _section('PROCHAINEMENT', const Color(0xFFB9F35A)),
@@ -215,14 +216,30 @@ class _MatchesScreenState extends State<MatchesScreen> {
 
   String _dayLabel(DateTime d) {
     final n = DateTime.now();
+    if (d.year == n.year && d.month == n.month && d.day == n.day) {
+      return '${_jours[d.weekday - 1]} ${d.day} ${_mois[d.month - 1]}';
+    }
     final tomorrow = DateTime(n.year, n.month, n.day + 1);
-    if (d.year == tomorrow.year && d.month == tomorrow.month && d.day == tomorrow.day) return 'Demain';
+    if (d.year == tomorrow.year && d.month == tomorrow.month && d.day == tomorrow.day) {
+      return 'Demain · ${_jours[d.weekday - 1]} ${d.day} ${_mois[d.month - 1]}';
+    }
     return '${_jours[d.weekday - 1][0].toUpperCase()}${_jours[d.weekday - 1].substring(1)} ${d.day} ${_mois[d.month - 1]}';
   }
 
   Widget _dayTitle(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 22, 4, 4),
         child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+      );
+
+  MatchReminder _reminderOf(SportEvent e, List<LiveStream> list) => MatchReminder(
+        home: e.home.isEmpty ? e.name : e.home,
+        away: e.away,
+        league: e.league,
+        homeBadge: e.homeBadge,
+        awayBadge: e.awayBadge,
+        start: e.time!,
+        end: e.end ?? e.time!.add(const Duration(hours: 2)),
+        channels: [for (final l in list) (l.streamId, LiveGrouping.clean(l.name), l.streamIcon)],
       );
 
   /// Clic sur un match : les chaînes qui le diffusent.
@@ -274,6 +291,26 @@ class _MatchesScreenState extends State<MatchesScreen> {
           ),
         ),
         actions: [
+          if (!e.isLive && !e.isFinished && e.time != null)
+            StatefulBuilder(builder: (ctx, set) {
+              final r = _reminderOf(e, list);
+              final booked = MatchReminders.isBooked(r.key);
+              return FilledButton.icon(
+                onPressed: () async {
+                  if (booked) {
+                    await MatchReminders.cancel(r.key);
+                  } else {
+                    final msg = await MatchReminders.book(r);
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(msg)));
+                    }
+                  }
+                  set(() {});
+                },
+                icon: Icon(booked ? Icons.notifications_off : Icons.notifications_active),
+                label: Text(booked ? 'Annuler la réservation' : 'Réserver pour ${_hm(e.time)}'),
+              );
+            }),
           TextButton(onPressed: () => Navigator.pop(d, 'sport'), child: const Text('Voir toutes les chaînes Sport')),
           TextButton(onPressed: () => Navigator.pop(d), child: const Text('Fermer')),
         ],
