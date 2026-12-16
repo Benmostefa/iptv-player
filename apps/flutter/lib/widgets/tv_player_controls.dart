@@ -104,7 +104,14 @@ class _TvPlayerKeysState extends State<TvPlayerKeys> {
     if (v > 0) _beforeMute = null;
   }
 
-  bool get _onScreen => mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+  /// À l'écran : sa page est au-dessus, ou bien il est passé en plein écran
+  /// (le plein écran du lecteur ouvre une page à part, par-dessus).
+  bool get _onScreen {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    if (route == null || route.isCurrent) return true;
+    return route.isActive && RemoteRoutes.videoFullscreen;
+  }
 
   Map<String, dynamic>? _remoteState() {
     if (!_onScreen) return null;

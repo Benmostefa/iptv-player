@@ -463,6 +463,15 @@ class RemoteRoutes extends NavigatorObserver {
   static final instance = RemoteRoutes._();
   static Route<dynamic>? _top;
   static bool get popupOpen => _top is PopupRoute;
+  static Route<dynamic>? get top => _top;
+
+  /// Plein écran du lecteur vidéo (media_kit pousse une page à part).
+  static bool get videoFullscreen {
+    final t = _top;
+    // Toutes les pages de l'appli sont des MaterialPageRoute ; une autre
+    // page (hors fenêtre) est celle du plein écran vidéo.
+    return t is PageRoute && t is! MaterialPageRoute;
+  }
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _top = route;
